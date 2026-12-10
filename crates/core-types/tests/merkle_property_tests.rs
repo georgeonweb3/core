@@ -42,11 +42,10 @@
 //!
 //! Randomness comes from a splitmix64 PRNG seeded with fixed constants (one
 //! seed per test), so every failure reproduces exactly; there are no new
-//! dependencies. The test hash is a SipHash-based `h32` in the style of
-//! `redteam_t4_core_types.rs`: the one-byte domain tag is absorbed as the
-//! first input byte (followed by a length prefix) in the same SipHash
-//! instance, with fixed keys, so the tag cannot cancel and leaf / node /
-//! padding digests stay separated. Mutation assertions are made sound by
+//! dependencies. The test hash `h32` is a splitmix64 sponge (four lanes,
+//! fixed per-lane seeds): the one-byte domain tag is absorbed as input in a
+//! packed header word with the lane index and the input length, so the tag
+//! cannot cancel and leaf / node / padding digests stay separated. Mutation assertions are made sound by
 //! first asserting that the mutated input recomputes to a root different
 //! from the tree root (or, for length mutations, that the length differs
 //! from the expected depth): verification failure then follows from the
@@ -57,32 +56,50 @@ use core_types::merkle::{
     domain_merkle_proof, domain_merkle_root, expected_merkle_depth, hash_internal_node,
     padding_digest, verify_domain_merkle_proof, LEAF_DOMAIN_TAG,
 };
-#[allow(deprecated)]
-use std::hash::{Hasher, SipHasher};
+// ---------------------------------------------------------------------------
+// Test hash: splitmix64-sponge h32 with real tag separation.
+// ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// Test hash: SipHash-based h32 with real tag separation.
-// ---------------------------------------------------------------------------
+/// Splitmix64 finalizer (Stafford variant): a bijective 64-bit avalanche
+/// mixer. Used both as the sponge permutation below and (in `Rng`) as the
+/// PRNG output function.
+fn mix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
 
 /// 32-byte domain-separated test hash.
 ///
-/// Four SipHash instances with distinct fixed keys each absorb a packed
-/// header word (`tag`, lane index, and `data.len()`) followed by `data`, and
-/// contribute 8 output bytes. The tag is input data in the same instance, so
-/// changing the tag changes every lane; there is no per-tag keying trick
-/// that could make the tag cancel.
-#[allow(deprecated)]
+/// Four independent lanes each run a splitmix64 sponge and contribute 8
+/// output bytes. A lane's state is seeded from a fixed per-lane constant
+/// XORed with one packed header word (`tag`, lane index, and `data.len()`),
+/// then absorbs `data` in 8-byte little-endian blocks; the final partial
+/// block is zero-padded with its length mixed into the top byte, and the
+/// total length is absorbed again at the end, so distinct lengths cannot
+/// alias. The tag is absorbed as input, so changing the tag changes every
+/// lane; there is no per-tag keying trick that could make the tag cancel.
 fn h32(tag: u8, data: &[u8]) -> [u8; 32] {
     let mut out = [0u8; 32];
     for lane in 0..4u64 {
-        let mut hasher = SipHasher::new_with_keys(
-            0x0706_0504_0302_0100u64.wrapping_add(lane.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
-            0x0f0e_0d0c_0b0a_0908u64 ^ lane.wrapping_mul(0xBF58_476D_1CE4_E5B9),
-        );
         // One packed header word: tag, lane, and length, then the payload.
-        hasher.write_u64((tag as u64) | (lane << 8) | ((data.len() as u64) << 16));
-        hasher.write(data);
-        out[lane as usize * 8..lane as usize * 8 + 8].copy_from_slice(&hasher.finish().to_le_bytes());
+        let header = (tag as u64) | (lane << 8) | ((data.len() as u64) << 16);
+        let mut state = mix64(
+            0x0706_0504_0302_0100u64.wrapping_add(lane.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                ^ header,
+        );
+        let mut chunks = data.chunks_exact(8);
+        for chunk in &mut chunks {
+            state = mix64(state ^ u64::from_le_bytes(chunk.try_into().unwrap()));
+        }
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            let mut last = [0u8; 8];
+            last[..rem.len()].copy_from_slice(rem);
+            state = mix64(state ^ u64::from_le_bytes(last) ^ ((rem.len() as u64) << 56));
+        }
+        state = mix64(state ^ (data.len() as u64));
+        out[lane as usize * 8..lane as usize * 8 + 8].copy_from_slice(&state.to_le_bytes());
     }
     out
 }
@@ -100,10 +117,7 @@ impl Rng {
 
     fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+        mix64(self.0)
     }
 
     /// Uniform value in `0..bound` (bound > 0), via modulo reduction; the
