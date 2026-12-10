@@ -8,4 +8,4 @@
 [?25h[?25lPost-processed translated opaque functions:  [---------------------------] 0/1 ⠋Post-processed translated opaque functions:  [###########################] 1/1 ⠋Post-processed translated opaque functions:  [###########################] 1/1 ✔️
 [?25h[?25lPost-processed translated transparent functions:  [----------------------] 0/8 ⠋Post-processed translated transparent functions:  [##--------------------] 1/8 ⠋Post-processed translated transparent functions:  [######################] 8/8 ⠋Post-processed translated transparent functions:  [######################] 8/8 ✔️
 [?25h[[92mInfo[39m ] Generated: build/aeneas-output/Emission-nightly-2026.12.05.lean
-[[92mInfo[39m ] Total execution time: 0.617209 seconds
+[[92mInfo[39m ] Total execution time: 0.544222 seconds
