@@ -23,60 +23,71 @@ jobs:
         run: |
           diff ci-emission/src/emission.rs crates/core-types/src/emission.rs && echo IDENTICAL
           sha256sum ci-emission/src/emission.rs crates/core-types/src/emission.rs
-      - name: Download Aeneas release
+      - name: Generate LLBCs from Charon nightlies
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -x
-          mkdir -p tools/dl-aeneas tools/aeneas
-          TAG=$(gh api repos/AeneasVerif/aeneas/releases --jq '.[0].tag_name')
-          echo "$TAG" | tee tools/aeneas-tag.txt
-          gh release download "$TAG" --repo AeneasVerif/aeneas --pattern '*.tar.gz' --dir tools/dl-aeneas
-          for f in tools/dl-aeneas/*.tar.gz; do d="tools/aeneas/$(basename "$f" .tar.gz)"; mkdir -p "$d"; tar -xzf "$f" -C "$d"; done
-          AENEAS=""
-          for b in $(find "$PWD/tools/aeneas" -type f -name aeneas); do if file "$b" | grep -q "ELF 64-bit.*x86-64"; then AENEAS="$b"; break; fi; done
-          test -n "$AENEAS" || { echo "ERROR: no x86-64 aeneas binary"; exit 1; }
-          chmod +x "$AENEAS"
-          echo "AENEAS=$AENEAS" >> "$GITHUB_ENV"
-          "$AENEAS" --help | head -20
-      - name: Charon + Aeneas with version matching
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -x
-          mkdir -p build/llbc build/aeneas-output
+          mkdir -p build/llbcs
           TAGS=$(gh api "repos/AeneasVerif/charon/releases?per_page=12" --jq '.[].tag_name')
-          echo "charon candidate tags: $TAGS"
-          MATCHED=""
+          echo "charon tags: $TAGS"
           for TAG in $TAGS; do
-            echo "=== trying charon $TAG ==="
-            rm -rf tools/dl-charon tools/charon build/llbc build/aeneas-output
-            mkdir -p tools/dl-charon tools/charon build/llbc build/aeneas-output
-            gh release download "$TAG" --repo AeneasVerif/charon --pattern 'charon-linux-x86_64.tar.gz' --dir tools/dl-charon || { echo "download failed for $TAG"; continue; }
+            echo "=== charon $TAG ==="
+            rm -rf tools/dl-charon tools/charon
+            mkdir -p tools/dl-charon tools/charon
+            gh release download "$TAG" --repo AeneasVerif/charon --pattern 'charon-linux-x86_64.tar.gz' --dir tools/dl-charon || continue
             tar -xzf tools/dl-charon/charon-linux-x86_64.tar.gz -C tools/charon
             CHARON=$(find "$PWD/tools/charon" -type f -name charon | head -1)
             DRIVER=$(find "$PWD/tools/charon" -type f -name charon-driver | head -1)
-            test -n "$CHARON" && test -n "$DRIVER" || { echo "binaries missing in $TAG"; continue; }
+            test -n "$CHARON" && test -n "$DRIVER" || continue
             chmod +x "$CHARON" "$DRIVER"
-            file "$CHARON" "$DRIVER"
-            (cd ci-emission && "$CHARON" cargo --preset=aeneas --dest-file=../build/llbc/emission.llbc) 2>&1 | tee build/charon.log || { echo "charon failed for $TAG"; continue; }
-            test -s build/llbc/emission.llbc || { echo "no llbc for $TAG"; continue; }
-            "$AENEAS" -backend lean build/llbc/emission.llbc -dest build/aeneas-output 2>&1 | tee build/aeneas.log
-            if grep -q "Incompatible version" build/aeneas.log; then echo "version mismatch for $TAG, trying older"; continue; fi
-            if [ -n "$(find build/aeneas-output -name '*.lean' | head -1)" ]; then MATCHED="$TAG"; break; fi
-            echo "aeneas produced no .lean for $TAG"; cat build/aeneas.log
+            if (cd ci-emission && "$CHARON" cargo --preset=aeneas --dest-file=../build/llbcs/emission-$TAG.llbc) > build/charon-$TAG.log 2>&1 && test -s build/llbcs/emission-$TAG.llbc; then
+              echo "LLBC ok: $TAG"
+            else
+              echo "LLBC failed: $TAG"; tail -20 build/charon-$TAG.log; rm -f build/llbcs/emission-$TAG.llbc
+            fi
           done
-          test -n "$MATCHED" || { echo "ERROR: no charon release matched aeneas"; exit 1; }
-          echo "$MATCHED" | tee tools/charon-tag.txt
-          echo "CHARON_TAG=$MATCHED" >> "$GITHUB_ENV"
+          ls -la build/llbcs
+          test -n "$(ls build/llbcs/*.llbc 2>/dev/null | head -1)" || { echo "ERROR: no LLBC generated"; exit 1; }
+      - name: Match Aeneas release to an LLBC
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -x
+          mkdir -p build/aeneas-output
+          ATAGS=$(gh api "repos/AeneasVerif/aeneas/releases?per_page=12" --jq '.[].tag_name')
+          echo "aeneas tags: $ATAGS"
+          MATCHED_A=""; MATCHED_C=""
+          for ATAG in $ATAGS; do
+            echo "=== aeneas $ATAG ==="
+            rm -rf tools/dl-aeneas tools/aeneas
+            mkdir -p tools/dl-aeneas tools/aeneas
+            gh release download "$ATAG" --repo AeneasVerif/aeneas --pattern '*.tar.gz' --dir tools/dl-aeneas || continue
+            for f in tools/dl-aeneas/*.tar.gz; do d="tools/aeneas/$(basename "$f" .tar.gz)"; mkdir -p "$d"; tar -xzf "$f" -C "$d"; done
+            AENEAS=""
+            for b in $(find "$PWD/tools/aeneas" -type f -name aeneas); do if file "$b" | grep -q "ELF 64-bit.*x86-64"; then AENEAS="$b"; break; fi; done
+            test -n "$AENEAS" || { echo "no x64 aeneas in $ATAG"; continue; }
+            chmod +x "$AENEAS"
+            for LLBC in build/llbcs/*.llbc; do
+              rm -rf build/aeneas-output; mkdir -p build/aeneas-output
+              "$AENEAS" -backend lean "$LLBC" -dest build/aeneas-output > build/aeneas-try.log 2>&1 || true
+              if grep -q "Incompatible version" build/aeneas-try.log; then continue; fi
+              if [ -n "$(find build/aeneas-output -name '*.lean' | head -1)" ]; then MATCHED_A="$ATAG"; MATCHED_C="$(basename "$LLBC" .llbc | sed 's/^emission-//')"; cp build/aeneas-try.log build/aeneas.log; break 2; fi
+              echo "aeneas $ATAG on $LLBC: no .lean, no version error"; cat build/aeneas-try.log
+            done
+          done
+          test -n "$MATCHED_A" || { echo "ERROR: no aeneas/charon pair matched"; exit 1; }
+          echo "MATCHED aeneas=$MATCHED_A charon=$MATCHED_C"
+          echo "$MATCHED_A" | tee tools/aeneas-tag.txt
+          echo "$MATCHED_C" | tee tools/charon-tag.txt
+          cp build/charon-$MATCHED_C.log build/charon.log || true
           find build/aeneas-output -type f -exec ls -la {} \;
       - name: Commit generated Lean + logs
         run: |
           set -x
           test -n "$(find build/aeneas-output -name '*.lean' | head -1)" || { echo "ERROR: refusing to commit without generated .lean files"; exit 1; }
-          mkdir -p ci-output
-          rm -rf ci-output/generated
           mkdir -p ci-output/generated
+          rm -rf ci-output/generated; mkdir -p ci-output/generated
           cp -r build/aeneas-output/* ci-output/generated/
           cp build/aeneas.log build/charon.log ci-output/ || true
           cp tools/charon-tag.txt tools/aeneas-tag.txt ci-output/ || true
@@ -86,12 +97,12 @@ jobs:
             echo "aeneas release tag: $(cat tools/aeneas-tag.txt)"
             echo "rust toolchain: nightly-2026-11-25"
             echo "emission.rs sha256: $(sha256sum ci-emission/src/emission.rs | cut -d' ' -f1)"
-            echo "commands: charon cargo --preset=aeneas --dest-file=../build/llbc/emission.llbc ; aeneas -backend lean build/llbc/emission.llbc -dest build/aeneas-output"
+            echo "commands: charon cargo --preset=aeneas --dest-file=emission-<charon-tag>.llbc ; aeneas -backend lean <llbc> -dest build/aeneas-output"
           } > ci-output/VERSIONS.md
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add ci-output
-          git commit -m "ci-output: Aeneas Lean emission for emission.rs (version-matched) [skip ci]" || echo "nothing to commit"
+          git commit -m "ci-output: Aeneas Lean emission for emission.rs (matched pair) [skip ci]" || echo "nothing to commit"
           git push origin HEAD:charon-aeneas-ci
       - name: Upload artifacts
         if: always()
