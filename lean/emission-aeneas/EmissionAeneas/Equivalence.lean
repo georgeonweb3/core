@@ -205,4 +205,68 @@ theorem cumulativeBlockSupplyRust_lt_u64 (h : Nat) :
     decide
   omega
 
+/-- Exported bounds used by the Aeneas bridge proofs (overflow freedom). -/
+theorem epochSubsidy_le_initial (e : Nat) : epochSubsidy e ≤ initialSubsidy := by
+  unfold epochSubsidy
+  exact Nat.div_le_self _ _
+
+theorem cumulativeEpochSupply_le (n : Nat) :
+    cumulativeEpochSupply n ≤ n * (halvingInterval * initialSubsidy) := by
+  induction n with
+  | zero => exact Nat.le_refl _
+  | succ n ih =>
+    have hstep : cumulativeEpochSupply (n + 1)
+        = cumulativeEpochSupply n + halvingInterval * epochSubsidy n := rfl
+    rw [hstep]
+    have hterm : halvingInterval * epochSubsidy n
+        ≤ halvingInterval * initialSubsidy :=
+      Nat.mul_le_mul (Nat.le_refl _) (epochSubsidy_le_initial n)
+    have hsucc : (n + 1) * (halvingInterval * initialSubsidy)
+        = n * (halvingInterval * initialSubsidy)
+          + halvingInterval * initialSubsidy := by
+      rw [Nat.add_mul, Nat.one_mul]
+    omega
+
+theorem cumulativeEpochSupply_tail (k : Nat) :
+    cumulativeEpochSupply (33 + k) = cumulativeEpochSupply 33 := by
+  induction k with
+  | zero => rfl
+  | succ k ih =>
+    have h1 : cumulativeEpochSupply (33 + (k + 1))
+        = cumulativeEpochSupply (33 + k)
+          + halvingInterval * epochSubsidy (33 + k) := rfl
+    have h2 : epochSubsidy (33 + k) = 0 := by
+      rw [← epochSubsidyRust_eq]
+      unfold epochSubsidyRust terminalHalvingEpoch
+      rw [if_pos (by omega)]
+    rw [h1, h2, ih]
+    simp
+
+theorem cumulativeEpochSupply_le_33 (n : Nat) :
+    cumulativeEpochSupply n ≤ 33 * (halvingInterval * initialSubsidy) := by
+  by_cases hn : n ≤ 33
+  · exact Nat.le_trans (cumulativeEpochSupply_le n)
+      (Nat.mul_le_mul_right _ hn)
+  · have hsplit : n = 33 + (n - 33) := by omega
+    rw [hsplit, cumulativeEpochSupply_tail]
+    exact cumulativeEpochSupply_le 33
+
+theorem cumulativeEpochSupply_min33 (n : Nat) :
+    cumulativeEpochSupply (Nat.min n 33) = cumulativeEpochSupply n := by
+  by_cases hn : n ≤ 33
+  · rw [Nat.min_eq_left hn]
+  · rw [Nat.min_eq_right (by omega)]
+    have hsplit : n = 33 + (n - 33) := by omega
+    conv => rhs; rw [hsplit]
+    exact (cumulativeEpochSupply_tail (n - 33)).symm
+
+theorem cumulativeBlockSupply_lt_u64 (h : Nat) :
+    cumulativeBlockSupply h < 2 ^ 64 := by
+  rw [← cumulativeBlockSupplyRust_eq]
+  exact cumulativeBlockSupplyRust_lt_u64 h
+
+theorem bound34 : 34 * (halvingInterval * initialSubsidy) < 2 ^ 64 := by
+  unfold halvingInterval initialSubsidy
+  decide
+
 end EmissionAeneas
