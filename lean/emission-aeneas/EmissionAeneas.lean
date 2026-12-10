@@ -1,2 +1,4 @@
-import EmissionAeneas.Translated
-import EmissionAeneas.Equivalence
+import EmissionAeneas.Generated
+import EmissionAeneas.PureModel
+import EmissionAeneas.PureEquivalence
+import EmissionAeneas.MonadicEquivalence
