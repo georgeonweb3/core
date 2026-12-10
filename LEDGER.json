@@ -8,8 +8,8 @@
   "notes": "Public, auditable ledger of every merged contribution, Base USDC payout tx hash, and weighted contributor credit points. Entries are append-only upon PR merge. verified_entry_count counts all ledger entries; verified_payout_count counts USDC payout entries; verified_tx_count counts distinct on-chain BaseScan transactions (batched entries share a batch_id and base_tx_hash).",
   "totals": {
     "total_usdc_paid": "190.00",
-    "total_credit_points": 685,
-    "verified_entry_count": 7,
+    "total_credit_points": 725,
+    "verified_entry_count": 8,
     "verified_payout_count": 6,
     "verified_tx_count": 3
   },
@@ -130,6 +130,20 @@
       "usdc_paid": "0.00",
       "base_tx_hash": null,
       "credit_points": 400
+    },
+    {
+      "id": "PAY-0008",
+      "date_utc": "2026-12-10T04:05:15Z",
+      "pr_number": 66,
+      "commit_sha": "a184d699066e53826d674e781a22457f56ac0576",
+      "issue_or_rfc": "#54",
+      "tier": "T1",
+      "contributor_github": "AlexBotlord",
+      "assisted_by": "OpenCode / DeepSeek V4.1 Flash",
+      "payout_address_base": "0x1659c37bc2f7bcc59EfA836d921585Dc87404aE2",
+      "usdc_paid": "0.00",
+      "base_tx_hash": null,
+      "credit_points": 40
     }
   ]
 }
