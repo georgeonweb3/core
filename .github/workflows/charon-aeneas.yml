@@ -115,3 +115,36 @@ jobs:
             build/charon.log
             tools/*-tag.txt
           if-no-files-found: warn
+  lean-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: charon-aeneas-ci
+      - name: Install elan + Lean toolchain
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build emission-aeneas package
+        working-directory: lean/emission-aeneas
+        run: |
+          set -x
+          elan toolchain install $(cat lean-toolchain)
+          elan default $(cat lean-toolchain)
+          (lake exe cache get || true) 2>&1 | tail -5
+          set +e
+          lake build 2>&1 | tee /tmp/build.log
+          BUILD_RC=${PIPESTATUS[0]}
+          set -e
+          mkdir -p ../../ci-output
+          cp /tmp/build.log ../../ci-output/build.log
+          echo "lake build exit: $BUILD_RC" >> ../../ci-output/build.log
+          if [ "$BUILD_RC" = "0" ]; then lake exe axioms 2>&1 | tee -a ../../ci-output/build.log || true; fi
+          cd ../..
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add ci-output/build.log
+          git commit -m "ci-output: emission-aeneas lake build log [skip ci]" || echo "nothing to commit"
+          git push origin HEAD:charon-aeneas-ci || true
+          exit $BUILD_RC
