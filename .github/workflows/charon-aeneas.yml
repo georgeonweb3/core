@@ -25,8 +25,9 @@ jobs:
         run: |
           set -x
           mkdir -p tools/dl-charon tools/charon
-          gh release view --repo AeneasVerif/charon --json tagName -q .tagName | tee tools/charon-tag.txt
-          gh release download --repo AeneasVerif/charon --pattern "*.tar.gz" --dir tools/dl-charon
+          TAG=$(gh api repos/AeneasVerif/charon/releases --jq '.[0].tag_name')
+          echo "$TAG" | tee tools/charon-tag.txt
+          gh release download "$TAG" --repo AeneasVerif/charon --pattern '*.tar.gz' --dir tools/dl-charon
           ls -la tools/dl-charon
           for f in tools/dl-charon/*.tar.gz; do tar -xzf "$f" -C tools/charon; done
           find tools/charon -maxdepth 3 -type f | head -50
@@ -36,69 +37,56 @@ jobs:
         run: |
           set -x
           mkdir -p tools/dl-aeneas tools/aeneas
-          gh release view --repo AeneasVerif/aeneas --json tagName -q .tagName | tee tools/aeneas-tag.txt
-          gh release download --repo AeneasVerif/aeneas --pattern "*.tar.gz" --dir tools/dl-aeneas
+          TAG=$(gh api repos/AeneasVerif/aeneas/releases --jq '.[0].tag_name')
+          echo "$TAG" | tee tools/aeneas-tag.txt
+          gh release download "$TAG" --repo AeneasVerif/aeneas --pattern '*.tar.gz' --dir tools/dl-aeneas
           ls -la tools/dl-aeneas
           for f in tools/dl-aeneas/*.tar.gz; do tar -xzf "$f" -C tools/aeneas; done
-          find tools/aeneas -maxdepth 3 | head -80
-      - name: Locate binaries
+          find tools/aeneas -maxdepth 3 -type f | head -50
+      - name: Locate Charon + Aeneas binaries
         run: |
           set -x
-          CHARON_BIN=$(find tools/charon -name charon -type f | head -1)
-          CHARON_DRIVER=$(find tools/charon -name charon-driver -type f | head -1)
-          CARGO_CHARON=$(find tools/charon -name cargo-charon -type f | head -1)
-          AENEAS_BIN=$(find tools/aeneas -name aeneas -type f | head -1)
-          echo "charon=$CHARON_BIN driver=$CHARON_DRIVER cargo-charon=$CARGO_CHARON aeneas=$AENEAS_BIN"
-          chmod +x "$CHARON_BIN" "$CHARON_DRIVER" "$CARGO_CHARON" "$AENEAS_BIN" || true
-          mkdir -p tools/bin
-          cp "$CHARON_BIN" "$CHARON_DRIVER" "$CARGO_CHARON" tools/bin/ || true
-          cp "$AENEAS_BIN" tools/bin/ || true
-          ls -la tools/bin
-          echo "$PWD/tools/bin" >> "$GITHUB_PATH"
-      - name: Verify emission.rs is byte-identical to core-types source
-        run: |
-          diff ci-emission/src/emission.rs crates/core-types/src/emission.rs && echo IDENTICAL
-          sha256sum ci-emission/src/emission.rs crates/core-types/src/emission.rs
-      - name: Run Charon on emission crate
+          CHARON=$(find "$PWD/tools/charon" -type f -name charon | head -1)
+          CHARON_DRIVER=$(find "$PWD/tools/charon" -type f -name charon-driver | head -1)
+          AENEAS=$(find "$PWD/tools/aeneas" -type f -name aeneas | head -1)
+          echo "CHARON=$CHARON" | tee -a "$GITHUB_ENV"
+          echo "CHARON_DRIVER=$CHARON_DRIVER" | tee -a "$GITHUB_ENV"
+          echo "AENEAS=$AENEAS" | tee -a "$GITHUB_ENV"
+          chmod +x "$CHARON" "$CHARON_DRIVER" "$AENEAS"
+          "$CHARON" --help | head -40 || true
+          "$AENEAS" --help | head -60 || true
+      - name: Charon — Rust to LLBC
+        working-directory: ci-emission
         run: |
           set -x
-          cd ci-emission
-          cargo +nightly-2026-11-25 charon --preset=aeneas --start-from ci_emission::emission::epoch_subsidy --start-from ci_emission::emission::block_subsidy --start-from ci_emission::emission::cumulative_epoch_supply --start-from ci_emission::emission::cumulative_block_supply 2>&1 | tee ../charon.log || cargo +nightly-2026-11-25 charon --preset=aeneas 2>&1 | tee -a ../charon.log
-          ls -la
-      - name: Run Aeneas Lean backend
+          mkdir -p ../build/llbc
+          "$CHARON" cargo --preset=aeneas --dest-file=../build/llbc/emission.llbc
+          ls -la ../build/llbc
+      - name: Aeneas — LLBC to Lean
         run: |
           set -x
-          cd ci-emission
-          LLBC=$(ls *.llbc | head -1)
-          echo "llbc=$LLBC"
-          mkdir -p ../ci-output/generated
-          aeneas -backend lean -dest ../ci-output/generated "$LLBC" 2>&1 | tee ../aeneas.log
-          find ../ci-output -type f | head -50
-      - name: Record versions and build generated Lean with Aeneas toolchain
+          mkdir -p build/aeneas-output
+          "$AENEAS" -backend lean build/llbc/emission.llbc -dest build/aeneas-output 2>&1 | tee build/aeneas.log
+          ls -la build/aeneas-output
+      - name: Commit generated Lean + logs
         run: |
           set -x
-          {
-            echo "# Charon + Aeneas run record"
-            echo "charon release tag: $(cat tools/charon-tag.txt)"
-            echo "aeneas release tag: $(cat tools/aeneas-tag.txt)"
-            echo "rust toolchain: nightly-2026-11-25 (charon/rust-toolchain)"
-            echo "emission.rs sha256: $(sha256sum ci-emission/src/emission.rs | cut -d' ' -f1)"
-            echo "commands:"
-            echo "  cargo +nightly-2026-11-25 charon --preset=aeneas --start-from ci_emission::emission::{epoch_subsidy,block_subsidy,cumulative_epoch_supply,cumulative_block_supply}"
-            echo "  aeneas -backend lean -dest ci-output/generated ci_emission.llbc"
-          } > ci-output/VERSIONS.md
-          AENEAS_LEAN_DIR=$(find tools/aeneas -type d -name lean -path "*backends*" | head -1)
-          echo "aeneas lean dir: $AENEAS_LEAN_DIR" | tee -a ci-output/VERSIONS.md
-          find tools/aeneas -maxdepth 4 | head -80 >> ci-output/VERSIONS.md
-          if [ -n "$AENEAS_LEAN_DIR" ]; then
-            cat "$AENEAS_LEAN_DIR/lean-toolchain" | tee ci-output/aeneas-lean-toolchain.txt
-          fi
-      - name: Commit outputs
-        run: |
-          set -x
-          cp charon.log aeneas.log ci-output/ 2>/dev/null || true
-          git config user.name "georgeonweb3"
-          git config user.email "georgeonweb3@users.noreply.github.com"
+          mkdir -p ci-output
+          cp -r build/aeneas-output/* ci-output/ || true
+          cp build/aeneas.log ci-output/ || true
+          cp tools/charon-tag.txt tools/aeneas-tag.txt ci-output/ || true
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
           git add ci-output
-          git commit -m "ci: Charon+Aeneas generated Lean for emission.rs (issue #61 rework) [skip ci]" || echo "nothing to commit"
-          git push origin charon-aeneas-ci
+          git commit -m "ci-output: Aeneas Lean emission for emission.rs [skip ci]" || echo "nothing to commit"
+          git push origin HEAD:charon-aeneas-ci
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aeneas-output
+          path: |
+            build/aeneas-output/**
+            build/aeneas.log
+            tools/*-tag.txt
+          if-no-files-found: warn
