@@ -29,8 +29,9 @@ jobs:
           echo "$TAG" | tee tools/charon-tag.txt
           gh release download "$TAG" --repo AeneasVerif/charon --pattern '*.tar.gz' --dir tools/dl-charon
           ls -la tools/dl-charon
-          for f in tools/dl-charon/*.tar.gz; do tar -xzf "$f" -C tools/charon; done
-          find tools/charon -maxdepth 3 -type f | head -50
+          for f in tools/dl-charon/*.tar.gz; do d="tools/charon/$(basename "$f" .tar.gz)"; mkdir -p "$d"; tar -xzf "$f" -C "$d"; done
+          find tools/charon -maxdepth 4 -type f | head -80
+          for b in $(find tools/charon -type f -name charon); do echo "candidate: $b"; file "$b"; done
       - name: Download Aeneas release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -41,20 +42,28 @@ jobs:
           echo "$TAG" | tee tools/aeneas-tag.txt
           gh release download "$TAG" --repo AeneasVerif/aeneas --pattern '*.tar.gz' --dir tools/dl-aeneas
           ls -la tools/dl-aeneas
-          for f in tools/dl-aeneas/*.tar.gz; do tar -xzf "$f" -C tools/aeneas; done
-          find tools/aeneas -maxdepth 3 -type f | head -50
+          for f in tools/dl-aeneas/*.tar.gz; do d="tools/aeneas/$(basename "$f" .tar.gz)"; mkdir -p "$d"; tar -xzf "$f" -C "$d"; done
+          find tools/aeneas -maxdepth 4 -type f | head -80
+          for b in $(find tools/aeneas -type f -name aeneas); do echo "candidate: $b"; file "$b"; done
       - name: Locate Charon + Aeneas binaries
         run: |
           set -x
-          CHARON=$(find "$PWD/tools/charon" -type f -name charon | head -1)
-          CHARON_DRIVER=$(find "$PWD/tools/charon" -type f -name charon-driver | head -1)
-          AENEAS=$(find "$PWD/tools/aeneas" -type f -name aeneas | head -1)
+          pick_x64() { for b in $(find "$1" -type f -name "$2"); do if file "$b" | grep -q "ELF 64-bit.*x86-64"; then echo "$b"; return 0; fi; done; return 1; }
+          CHARON=$(pick_x64 "$PWD/tools/charon" charon)
+          CHARON_DRIVER=$(pick_x64 "$PWD/tools/charon" charon-driver)
+          AENEAS=$(pick_x64 "$PWD/tools/aeneas" aeneas)
+          test -n "$CHARON" && test -n "$CHARON_DRIVER" && test -n "$AENEAS" || { echo "ERROR: no x86-64 ELF binary found"; find tools -type f -exec file {} \; | head -100; exit 1; }
+          file "$CHARON" "$CHARON_DRIVER" "$AENEAS"
           echo "CHARON=$CHARON" | tee -a "$GITHUB_ENV"
           echo "CHARON_DRIVER=$CHARON_DRIVER" | tee -a "$GITHUB_ENV"
           echo "AENEAS=$AENEAS" | tee -a "$GITHUB_ENV"
           chmod +x "$CHARON" "$CHARON_DRIVER" "$AENEAS"
-          "$CHARON" --help | head -40 || true
-          "$AENEAS" --help | head -60 || true
+          "$CHARON" --help | head -40
+          "$AENEAS" --help | head -60
+      - name: Verify emission.rs is byte-identical to core-types source
+        run: |
+          diff ci-emission/src/emission.rs crates/core-types/src/emission.rs && echo IDENTICAL
+          sha256sum ci-emission/src/emission.rs crates/core-types/src/emission.rs
       - name: Charon — Rust to LLBC
         working-directory: ci-emission
         run: |
