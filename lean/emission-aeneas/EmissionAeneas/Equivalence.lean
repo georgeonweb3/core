@@ -254,8 +254,10 @@ theorem cumulativeEpochSupply_le_33 (n : Nat) :
 theorem cumulativeEpochSupply_min33 (n : Nat) :
     cumulativeEpochSupply (Nat.min n 33) = cumulativeEpochSupply n := by
   by_cases hn : n ≤ 33
-  · rw [Nat.min_eq_left hn]
-  · rw [Nat.min_eq_right (by omega)]
+  · have hmin : Nat.min n 33 = n := by omega
+    rw [hmin]
+  · have hmin : Nat.min n 33 = 33 := by omega
+    rw [hmin]
     have hsplit : n = 33 + (n - 33) := by omega
     conv => rhs; rw [hsplit]
     exact (cumulativeEpochSupply_tail (n - 33)).symm
