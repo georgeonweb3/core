@@ -1,0 +1,6 @@
++ cd ci-emission
++ /home/runner/work/core/core/tools/charon/charon cargo --preset=aeneas --dest-file=../build/llbcs/emission-nightly-2026.12.05.llbc
+warning: `cargo miri setup` failed for target `x86_64-unknown-linux-gnu`; falling back to rustc's default sysroot: error: 'cargo-miri' is not installed for the toolchain 'nightly-2026-11-25-x86_64-unknown-linux-gnu'.
+help: run `rustup component add miri` to install it
+[1m[92m   Compiling[0m ci-emission v0.1.0 (/home/runner/work/core/core/ci-emission)
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 0.05s

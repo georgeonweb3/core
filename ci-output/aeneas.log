@@ -1,2 +1,11 @@
-[[91mError[39m] error: Incompatible version of charon: this program supports llbc emitted by charon v0.1.338 but attempted to read a file emitted by charon v0.1.340.
-
+[[92mInfo[39m ] Imported: build/llbcs/emission-nightly-2026.12.05.llbc
+[?25lApplied prepasses:  [--------------------------------------------------]  0/41 ⠋Applied prepasses:  [#-------------------------------------------------]  1/41 ⠋Applied prepasses:  [#########################-------------------------] 21/41 ⠙Applied prepasses:  [##################################################] 41/41 ✔️
+[?25h[?25lTranslated globals:  [---------------------------------------------------] 0/4 ⠋Translated globals:  [###################################################] 4/4 ✔️
+[?25h[?25lTranslated opaque functions:  [------------------------------------------] 0/1 ⠋Translated opaque functions:  [##########################################] 1/1 ✔️
+[?25h[?25lTranslated transparent functions:  [-------------------------------------] 0/8 ⠋Translated transparent functions:  [####---------------------------------] 1/8 ⠋Translated transparent functions:  [################################-----] 7/8 ⠙Translated transparent functions:  [#####################################] 8/8 ⠹Translated transparent functions:  [#####################################] 8/8 ✔️
+[?25h[?25lTranslated trait declarations:  [--------------------------------------]  0/10 ⠋Translated trait declarations:  [--------------------------------------]  0/10 ✔️
+[?25h[?25lTranslated trait impls:  [---------------------------------------------]  0/12 ⠋Translated trait impls:  [---------------------------------------------]  0/12 ✔️
+[?25h[?25lPost-processed translated opaque functions:  [---------------------------] 0/1 ⠋Post-processed translated opaque functions:  [###########################] 1/1 ⠋Post-processed translated opaque functions:  [###########################] 1/1 ✔️
+[?25h[?25lPost-processed translated transparent functions:  [----------------------] 0/8 ⠋Post-processed translated transparent functions:  [##--------------------] 1/8 ⠋Post-processed translated transparent functions:  [######################] 8/8 ⠋Post-processed translated transparent functions:  [######################] 8/8 ✔️
+[?25h[[92mInfo[39m ] Generated: build/aeneas-output/Emission-nightly-2026.12.05.lean
+[[92mInfo[39m ] Total execution time: 0.617209 seconds
