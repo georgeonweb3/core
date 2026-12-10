@@ -1,0 +1,7 @@
+import EmissionAeneas
+
+#print axioms EmissionAeneas.epochSubsidyRust_eq
+#print axioms EmissionAeneas.blockSubsidyRust_eq
+#print axioms EmissionAeneas.cumulativeEpochSupplyRust_eq
+#print axioms EmissionAeneas.cumulativeBlockSupplyRust_eq
+#print axioms EmissionAeneas.cumulativeBlockSupplyRust_lt_u64
