@@ -4,8 +4,10 @@ import DomainMerkle
 #print axioms DomainMerkle.extractD
 #print axioms DomainMerkle.soundnessExtract
 #print axioms DomainMerkle.extractCollisionOfNe
+#print axioms DomainMerkle.extractCollision
 #print axioms DomainMerkle.bindingExtract
 #print axioms DomainMerkle.binding
+#print axioms DomainMerkle.binding_stmt
 #print axioms DomainMerkle.soundness
 #print axioms DomainMerkle.verify_reject_of_ge
 #print axioms DomainMerkle.paddingExtract

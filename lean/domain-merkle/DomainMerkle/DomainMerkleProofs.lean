@@ -550,6 +550,18 @@ def extractCollisionOfNe (hlen : ∀ t data, (H t data).length = 32)
     | Extraction.member hm => absurd hm.1 hne
     | Extraction.collision w => w
 
+/-- The review-shaped collision extractor under its short name: same
+function as `extractCollisionOfNe` — takes the explicit committed leaf
+count `n` and `bytes ≠ leaves[i]`, and returns the colliding pair
+directly. Computable: it reduces to the concrete witness computed by
+`extractD` (see the `#eval` non-vacuity checks in the PR verification). -/
+def extractCollision (hlen : ∀ t data, (H t data).length = 32)
+    (leaves : List (List UInt8)) (bytes : List UInt8) (i n : Nat) (π : List Digest)
+    (hn : n = leaves.length)
+    (h : verify H bytes i n π (root H leaves) = true)
+    (hne : bytes ≠ nthOr [] i leaves) : CollisionWitness H :=
+  extractCollisionOfNe hlen leaves bytes i n π hn h hne
+
 /-- **Binding (extraction).** Two accepted openings of *different* leaves
 at the same index against the same root yield an explicit collision of
 `H`. The two proofs `π₁` and `π₂` are quantified independently — no
@@ -579,6 +591,23 @@ theorem binding (hlen : ∀ t data, (H t data).length = 32)
     (h₂ : verify H b₂ i leaves.length π₂ (root H leaves) = true)
     (hne : b₁ ≠ b₂) : Nonempty (CollisionWitness H) :=
   ⟨bindingExtract hlen leaves i b₁ π₁ b₂ π₂ h₁ h₂ hne⟩
+
+/-- The binding statement as a standalone proposition: for every committed
+leaf list and index, two accepted openings of different leaves against
+the same root yield a collision of `H`. The two proofs are quantified
+independently — no assumption that the two folds take the same steps. -/
+def BindingStmt (H : UInt8 → List UInt8 → Digest) : Prop :=
+  ∀ (_hlen : ∀ t data, (H t data).length = 32) (leaves : List (List UInt8))
+    (i : Nat) (b₁ : List UInt8) (π₁ : List Digest) (b₂ : List UInt8)
+    (π₂ : List Digest),
+    verify H b₁ i leaves.length π₁ (root H leaves) = true →
+    verify H b₂ i leaves.length π₂ (root H leaves) = true →
+    b₁ ≠ b₂ → Nonempty (CollisionWitness H)
+
+/-- The binding statement holds, by `bindingExtract`. -/
+theorem binding_stmt : BindingStmt H :=
+  fun hlen leaves i b₁ π₁ b₂ π₂ h₁ h₂ hne =>
+    binding hlen leaves i b₁ π₁ b₂ π₂ h₁ h₂ hne
 
 /-- Soundness as a proposition: acceptance implies membership or a
 collision of `H`. -/
