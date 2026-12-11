@@ -401,6 +401,11 @@ theorem completeness (hlen : ∀ t data, (H t data).length = 32)
     · have hle := le_pow2_depth leaves.length (by omega)
       omega
 
+/-- The completeness statement (`CompletenessStmt`, stated in
+`DomainMerkleSpec.lean` so the G1 spec-lock covers it) holds. -/
+theorem completeness_stmt : CompletenessStmt H :=
+  fun hlen leaves i hi => completeness hlen leaves i hi
+
 /-! ## Soundness by collision extraction -/
 
 theorem sibIdx_lt {L : List Digest} {i : Nat}
@@ -592,19 +597,9 @@ theorem binding (hlen : ∀ t data, (H t data).length = 32)
     (hne : b₁ ≠ b₂) : Nonempty (CollisionWitness H) :=
   ⟨bindingExtract hlen leaves i b₁ π₁ b₂ π₂ h₁ h₂ hne⟩
 
-/-- The binding statement as a standalone proposition: for every committed
-leaf list and index, two accepted openings of different leaves against
-the same root yield a collision of `H`. The two proofs are quantified
-independently — no assumption that the two folds take the same steps. -/
-def BindingStmt (H : UInt8 → List UInt8 → Digest) : Prop :=
-  ∀ (_hlen : ∀ t data, (H t data).length = 32) (leaves : List (List UInt8))
-    (i : Nat) (b₁ : List UInt8) (π₁ : List Digest) (b₂ : List UInt8)
-    (π₂ : List Digest),
-    verify H b₁ i leaves.length π₁ (root H leaves) = true →
-    verify H b₂ i leaves.length π₂ (root H leaves) = true →
-    b₁ ≠ b₂ → Nonempty (CollisionWitness H)
-
-/-- The binding statement holds, by `bindingExtract`. -/
+/-- The binding statement (`BindingStmt`, stated in
+`DomainMerkleSpec.lean` so the G1 spec-lock covers it) holds, by
+`bindingExtract`. -/
 theorem binding_stmt : BindingStmt H :=
   fun hlen leaves i b₁ π₁ b₂ π₂ h₁ h₂ hne =>
     binding hlen leaves i b₁ π₁ b₂ π₂ h₁ h₂ hne
@@ -619,6 +614,12 @@ theorem soundness (hlen : ∀ t data, (H t data).length = 32)
   match soundnessExtract hlen leaves bytes i π h with
   | Extraction.member x => Or.inl x
   | Extraction.collision w => Or.inr ⟨w⟩
+
+/-- The soundness statement (`SoundnessStmt`, stated in
+`DomainMerkleSpec.lean` so the G1 spec-lock covers it) holds, by
+`soundnessExtract`. -/
+theorem soundness_stmt : SoundnessStmt H :=
+  fun hlen leaves bytes i π h => soundness hlen leaves bytes i π h
 
 /-! ## Padding -/
 
@@ -693,5 +694,12 @@ theorem padding_soundness_full (hlen : ∀ t data, (H t data).length = 32)
     (h : verify H bytes i (2 ^ depth leaves.length) π (root H leaves) = true)
     (hi : leaves.length ≤ i) : Nonempty (CollisionWitness H) :=
   ⟨paddingExtract_full hlen leaves bytes i π h hi⟩
+
+/-- The padding statement (`PaddingStmt`, same-depth form, stated in
+`DomainMerkleSpec.lean` so the G1 spec-lock covers it) holds, by
+`paddingExtract`. -/
+theorem padding_stmt : PaddingStmt H :=
+  fun hlen leaves bytes i n' π h hdepth hi =>
+    padding_soundness hlen leaves bytes i n' π h hdepth hi
 
 end DomainMerkle

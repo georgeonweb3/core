@@ -173,7 +173,11 @@ def caseJson (c : CaseVec) : String :=
 def vectorsJson : String :=
   "{\"hash\":\"test_domain_hash32: state[0]=tag*0x9E3779B97F4A7C15^len; " ++
   "per byte i: state[i%4]=rotl13(state[i%4])*6364136223846793005+(b+i); " ++
-  "output 4 u64 LE words (u64 wrapping; not cryptographic)\"," ++
+  "output 4 u64 LE words (u64 wrapping; not cryptographic). " ++
+  "Note: this test hash is weak by design (H(0x00, []) is all zeros and " ++
+  "short inputs leave lanes 1-3 nearly zero); the rejection vectors " ++
+  "exercise verifier logic and Rust/Lean parity only and do not " ++
+  "exercise collision resistance.\"," ++
   "\"cases\":[" ++ joinWith "," (cases.map caseJson) ++ "]}"
 
 def main : IO Unit := do

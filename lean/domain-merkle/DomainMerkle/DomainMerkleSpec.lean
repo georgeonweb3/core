@@ -148,4 +148,58 @@ structure CollisionWitness (H : UInt8 → List UInt8 → Digest) where
   eq : H tag1 data1 = H tag2 data2
   ne : (tag1, data1) ≠ (tag2, data2)
 
+/-! ## Normative statements
+
+The four propositions below are the normative claims of this
+specification. They live in this file — the file the G1 spec-lock
+covers — so that weakening any of them trips the lock; only their
+proofs live in `DomainMerkleProofs.lean` (`completeness_stmt`,
+`soundness_stmt`, `binding_stmt`, `padding_stmt`). Each statement
+takes the hash contract `(∀ t data, (H t data).length = 32)` as an
+explicit hypothesis; collision resistance is never assumed —
+soundness, binding and padding are stated as extraction of an
+explicit `CollisionWitness`. -/
+
+/-- **Completeness.** Every committed leaf verifies against the root
+with its honest proof. -/
+def CompletenessStmt (H : UInt8 → List UInt8 → Digest) : Prop :=
+  ∀ (_hlen : ∀ t data, (H t data).length = 32) (leaves : List (List UInt8))
+    (i : Nat), i < leaves.length →
+    verify H (nthOr [] i leaves) i leaves.length (proof H leaves i)
+      (root H leaves) = true
+
+/-- **Soundness.** Acceptance against the committed root implies
+membership (the presented bytes are the committed leaf at that index)
+or an explicit collision of `H`. -/
+def SoundnessStmt (H : UInt8 → List UInt8 → Digest) : Prop :=
+  ∀ (_hlen : ∀ t data, (H t data).length = 32) (leaves : List (List UInt8))
+    (bytes : List UInt8) (i : Nat) (π : List Digest),
+    verify H bytes i leaves.length π (root H leaves) = true →
+    (bytes = nthOr [] i leaves ∧ i < leaves.length) ∨
+      Nonempty (CollisionWitness H)
+
+/-- **Binding.** Two accepted openings of different leaves at the same
+index against the same root yield a collision of `H`. The two proofs
+are quantified independently — no assumption that the two folds take
+the same steps. -/
+def BindingStmt (H : UInt8 → List UInt8 → Digest) : Prop :=
+  ∀ (_hlen : ∀ t data, (H t data).length = 32) (leaves : List (List UInt8))
+    (i : Nat) (b₁ : List UInt8) (π₁ : List Digest) (b₂ : List UInt8)
+    (π₂ : List Digest),
+    verify H b₁ i leaves.length π₁ (root H leaves) = true →
+    verify H b₂ i leaves.length π₂ (root H leaves) = true →
+    b₁ ≠ b₂ → Nonempty (CollisionWitness H)
+
+/-- **Padding (same-depth form).** Acceptance at a padding index
+`i ≥ leaves.length` against the true root, under any claimed
+`leaf_count` of the same depth as the true count, yields a collision
+of `H` — in the extraction's base case, a collision of the claimed
+leaf digest with the padding sentinel `H 0x02 []`. -/
+def PaddingStmt (H : UInt8 → List UInt8 → Digest) : Prop :=
+  ∀ (_hlen : ∀ t data, (H t data).length = 32) (leaves : List (List UInt8))
+    (bytes : List UInt8) (i n' : Nat) (π : List Digest),
+    verify H bytes i n' π (root H leaves) = true →
+    depth n' = depth leaves.length →
+    leaves.length ≤ i → Nonempty (CollisionWitness H)
+
 end DomainMerkle
