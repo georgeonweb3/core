@@ -120,7 +120,7 @@ Credit is recorded per [`INCENTIVES.md`](./INCENTIVES.md) (Credit-Only transitio
 | # | Finding | Author / PR | Target | Required change |
 | --- | --- | --- | --- | --- |
 | 1 | Merkle second-preimage / internal-node forgery | `@lihaoxi`, #46 | `main` (`merkle.rs`) | `0x00` leaf / `0x01` node domain separation, **plus** proof length = depth derived from a committed leaf count (single-leaf trees stay valid), **plus** sentinel padding (`0x02`) instead of last-leaf duplication, which blocks CVE-2012-2459. **Status:** Rust verifier and builder in #53. Lean spec and vectors pending in #56. |
-| 2 | Consensus bounds only checked in debug builds | `@lihaoxi`, #46 | `main` (`mersenne31.rs`, 7 `debug_assert!` sites) | Checked bounds in release builds for every consensus invariant. **Status:** fixed in #53, and G3 now also runs `--release` tests. Full-`u64` reduction proof pending in #54. |
+| 2 | Consensus bounds only checked in debug builds | `@lihaoxi`, #46 | `main` (`mersenne31.rs`, 7 `debug_assert!` sites) | Checked bounds in release builds for every consensus invariant. **Status:** fixed in #53, G3 now also runs `--release` tests, and the full-`u64` 3-fold reduction proof (`fastReduce3_eq_mod`) landed in #66. |
 | 3 | First-block midstate shortcut; non-canonical `n_bits` | `@moxingddyp`, #43 | Draft #39 | Nonce-first header (§3); enforce `compress(expand(n_bits)) == n_bits`. |
 | 4 | `u128` overflow in DAA → monotonicity inversion | `@moxingddyp`, #41 | Draft #38 | Full 256-bit target arithmetic with checked signed drift. |
 | 5 | HTLC fee-siphoning, supply-minting, sighash, timelock breaks | `@khanglvm`, #50 | Draft #48 | Single spend template for Testnet v0; richer templates only after formal specification. |
@@ -136,8 +136,9 @@ Design inputs (not yet ratified): Draft RFCs #38/#39 (`@Seraphimchyk`), #35 (`@k
 | Claim | Status |
 | --- | --- |
 | 21 M cap and halving schedule (Bitcoin constants) | `[proved]` in `lean/monetary-invariants` (see §4.2 on rescaling) |
-| Mersenne31 ring laws (closure, commutativity, associativity, distributivity, identities, additive inverse) and `fastReduce x = x % P` for `x < 2^62` | `[proved]` in `lean/mersenne31` |
-| Mersenne31 multiplicative inverse (`inv`) and the Rust 3-fold reduction for all `u64` | `[tested]` in Rust only (`crates/core-types`). `inv` has no Lean theorem yet; the `u64` reduction proof is pending in #54 |
+| Mersenne31 ring laws (closure, commutativity, associativity, distributivity, identities, additive inverse) and `fastReduce x = x % P` for `x < 2^62` | `[proved]` in `lean/mersenne31` (G1 spec-locked in `Mersenne31Spec.lean`) |
+| Mersenne31 3-fold `fastReduce3 x = x % P` for all `u64` (`x < 2^64`) and agreement with `fastReduce` on `x < 2^62` | `[proved]` in `lean/mersenne31/Mersenne31/FastReduce64.lean` (#66; standard axioms, not yet moved into G1-locked `Mersenne31Spec.lean`) |
+| Mersenne31 multiplicative inverse (`inv`) | `[tested]` in Rust only (`crates/core-types`). `inv` has no Lean theorem yet |
 | Domain-separated, depth-checked Merkle (`0x00`/`0x01`/`0x02` tags, sentinel padding) | `[tested]` in Rust (#53, all indices for `n ≤ 17`, mutation and odd-tree regressions). Lean spec and vectors pending in #56 |
 | PoW verification ≈ 4.7 µs, ≈ 200 B state | `[measured: Draft PR #39 crates/pow-bench]` — not yet merged or independently reproduced |
 | Orbit/LEO orphan rate, DAA partition recovery, rental-attack cost | `[estimate]` — deterministic harnesses in `crates/adversary-sim` (#59); hardware and link inputs remain `[estimate]` pending sourced telemetry |
