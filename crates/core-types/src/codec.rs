@@ -3,12 +3,12 @@
 //! `lean/wire-codec/WireCodec/CodecSpec.lean` and its Law1/Law2 proofs
 //! in `CodecProofs.lean`.
 //!
-//! Byte-level target: `rfcs/specs/wave2-tier1-consensus.md` v5.1 on
-//! `main`, with the two v5.2 points of PR #115 applied (the §3.3
-//! `expand(n_bits) <= 2^252` cap inside `canonicalNBits`, and the
-//! §4.4.1 sighash sub-digest element encodings). PR #115 was still
-//! open when this mirror was written; where this module and the spec
-//! differ, the spec wins.
+//! Byte-level target: `rfcs/specs/wave2-tier1-consensus.md` v5.2 on
+//! `main` (merged #115), including the §3.3
+//! `expand(n_bits) <= 2^252` cap inside `canonicalNBits` and the
+//! §4.4.1 sighash sub-digest element encodings, re-checked against
+//! the merged text. Where this module and the spec differ, the spec
+//! wins.
 //!
 //! Payloads (§2.1, §4.1, §4.2, §4.4):
 //!
@@ -119,6 +119,9 @@ pub enum CodecError {
     InvalidDomainByte,
     /// Sighash `spend_branch_tag` was not `0x00` (§4.4).
     InvalidSpendBranchTag,
+    /// Prevout metadata (amounts or locking digests) length did not
+    /// match the `Spend` input count (§4.4.1 shared digests).
+    PrevoutMetadataLengthMismatch,
 }
 
 /// The Mersenne31 prime `2^31 - 1`.
@@ -1640,40 +1643,84 @@ impl SighashPreimage {
     }
 }
 
-/// Build the §4.4 sighash preimage for one input of a `Spend`:
-/// sub-digests are computed from the inputs, the spent prevouts'
-/// amounts and locking digests (UTXO data, §4.4.1), and the
-/// outputs; `total_input_atoms`/`fee_atoms` are the §4.3
-/// value-conservation results supplied by the caller (#114 owns
-/// those checks). Mirrors `sighashPreimageFor` in the Lean spec.
-#[allow(clippy::too_many_arguments)]
-pub fn sighash_preimage_for<H: Fn(&[u8]) -> [u8; 32]>(
-    hash: &H,
-    genesis_id: [u8; 32],
-    min_spend_height: u64,
-    inputs: &[TxIn],
-    prevout_amounts: &[u64],
-    prevout_locking_digests: &[[u8; 32]],
-    outputs: &[TxOut],
-    total_input_atoms: u64,
-    fee_atoms: u64,
-    input_index: u32,
-    scheme: SchemeId,
-) -> SighashPreimage {
-    SighashPreimage {
-        genesis_id,
-        tx_version: 1,
-        min_spend_height,
-        prevouts_digest: hash(&prevouts_digest_preimage(inputs)),
-        amounts_digest: hash(&amounts_digest_preimage(prevout_amounts)),
-        locking_digests_digest: hash(&locking_digests_preimage(prevout_locking_digests)),
-        input_ages_digest: hash(&input_ages_digest_preimage(inputs)),
-        outputs_digest: hash(&outputs_digest_preimage(outputs)),
-        total_input_atoms,
-        fee_atoms,
-        input_index,
-        scheme,
-        spend_branch_tag: SPEND_BRANCH_TAG,
+/// The five §4.4.1 sub-digests shared by every input of a `Spend`,
+/// computed once per `Spend` (spec v5.2 §4.4.1: "Each sub-digest is
+/// computed once per `Spend` and shared by all of its inputs").
+/// Per-input sighash preimages are derived from this record with
+/// [`SpendDigests::sighash_preimage`], which performs no hashing.
+/// Mirrors `SpendDigests` / `prepareSpendDigests` in the Lean spec.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpendDigests {
+    /// `prevouts_digest` (`0x21`).
+    pub prevouts_digest: [u8; 32],
+    /// `amounts_digest` (`0x22`).
+    pub amounts_digest: [u8; 32],
+    /// `locking_digests_digest` (`0x23`).
+    pub locking_digests_digest: [u8; 32],
+    /// `input_ages_digest` (`0x24`).
+    pub input_ages_digest: [u8; 32],
+    /// `outputs_digest` (`0x25`).
+    pub outputs_digest: [u8; 32],
+}
+
+impl SpendDigests {
+    /// Compute the five shared sub-digests for a `Spend` exactly
+    /// once: five hash calls total, however many inputs follow.
+    /// `prevout_amounts` and `prevout_locking_digests` are the spent
+    /// prevouts' UTXO data in input order (§4.4.1); both lengths
+    /// must equal the input count, otherwise the count prefixes of
+    /// `0x22`/`0x23` would silently disagree with `0x21`/`0x24` and
+    /// this returns [`CodecError::PrevoutMetadataLengthMismatch`]
+    /// before hashing anything. UTXO lookup and value conservation
+    /// stay with the caller (#114).
+    pub fn prepare<H: Fn(&[u8]) -> [u8; 32]>(
+        hash: &H,
+        inputs: &[TxIn],
+        prevout_amounts: &[u64],
+        prevout_locking_digests: &[[u8; 32]],
+        outputs: &[TxOut],
+    ) -> Result<SpendDigests, CodecError> {
+        if prevout_amounts.len() != inputs.len() || prevout_locking_digests.len() != inputs.len() {
+            return Err(CodecError::PrevoutMetadataLengthMismatch);
+        }
+        Ok(SpendDigests {
+            prevouts_digest: hash(&prevouts_digest_preimage(inputs)),
+            amounts_digest: hash(&amounts_digest_preimage(prevout_amounts)),
+            locking_digests_digest: hash(&locking_digests_preimage(prevout_locking_digests)),
+            input_ages_digest: hash(&input_ages_digest_preimage(inputs)),
+            outputs_digest: hash(&outputs_digest_preimage(outputs)),
+        })
+    }
+
+    /// Derive the §4.4 sighash preimage for one input from the
+    /// shared digests: no hashing, only `input_index` and `scheme`
+    /// differ per input. `total_input_atoms`/`fee_atoms` are the
+    /// §4.3 value-conservation results supplied by the caller (#114
+    /// owns those checks).
+    pub fn sighash_preimage(
+        &self,
+        genesis_id: [u8; 32],
+        min_spend_height: u64,
+        total_input_atoms: u64,
+        fee_atoms: u64,
+        input_index: u32,
+        scheme: SchemeId,
+    ) -> SighashPreimage {
+        SighashPreimage {
+            genesis_id,
+            tx_version: 1,
+            min_spend_height,
+            prevouts_digest: self.prevouts_digest,
+            amounts_digest: self.amounts_digest,
+            locking_digests_digest: self.locking_digests_digest,
+            input_ages_digest: self.input_ages_digest,
+            outputs_digest: self.outputs_digest,
+            total_input_atoms,
+            fee_atoms,
+            input_index,
+            scheme,
+            spend_branch_tag: SPEND_BRANCH_TAG,
+        }
     }
 }
 
@@ -2196,52 +2243,102 @@ mod tests {
     }
 
     #[test]
-    fn sighash_preimage_for_builds_s1_shape() {
-        // A stub hash that records the domain byte and length, so the
-        // test can check each digest field came from its preimage.
+    fn spend_digests_prepared_once_for_s1() {
+        // Counting stub hash: records call count, tags output with
+        // the domain byte and preimage length.
+        let calls = std::cell::Cell::new(0usize);
         let stub = |b: &[u8]| {
+            calls.set(calls.get() + 1);
             let mut out = [0u8; 32];
             out[0] = b[0];
             out[1] = (b.len() & 0xFF) as u8;
             out
         };
-        let s = sighash_preimage_for(
+        let digests = SpendDigests::prepare(
             &stub,
-            [0x1C; 32],
-            0,
             &s1_inputs(),
             &[5000, 7000],
             &[[0xAA; 32], [0xBB; 32]],
             &s1_outputs(),
-            12_000,
-            2_000,
-            1,
-            SchemeId::SlhDsaSha2,
-        );
-        assert_eq!(s.tx_version, 1);
-        assert_eq!(s.spend_branch_tag, 0x00);
+        )
+        .expect("S-1 metadata lengths match");
+        // Five shared hash calls total, not five per input.
+        assert_eq!(calls.get(), 5);
+        let s0 = digests.sighash_preimage([0x1C; 32], 0, 12_000, 2_000, 0, SchemeId::SlhDsaSha2);
+        let s1 = digests.sighash_preimage([0x1C; 32], 0, 12_000, 2_000, 1, SchemeId::SlhDsaSha2);
+        // Deriving both inputs hashes nothing more.
+        assert_eq!(calls.get(), 5);
+        assert_eq!(s1.tx_version, 1);
+        assert_eq!(s1.spend_branch_tag, 0x00);
         assert_eq!(
-            s.prevouts_digest,
+            s1.prevouts_digest,
             stub(&prevouts_digest_preimage(&s1_inputs()))
         );
         assert_eq!(
-            s.amounts_digest,
+            s1.amounts_digest,
             stub(&amounts_digest_preimage(&[5000, 7000]))
         );
         assert_eq!(
-            s.locking_digests_digest,
+            s1.locking_digests_digest,
             stub(&locking_digests_preimage(&[[0xAA; 32], [0xBB; 32]]))
         );
         assert_eq!(
-            s.input_ages_digest,
+            s1.input_ages_digest,
             stub(&input_ages_digest_preimage(&s1_inputs()))
         );
         assert_eq!(
-            s.outputs_digest,
+            s1.outputs_digest,
             stub(&outputs_digest_preimage(&s1_outputs()))
         );
-        assert_eq!(s.encode().len(), 227);
-        assert_eq!(SighashPreimage::decode_exact(&s.encode()), Ok(s));
+        // Shared digests identical across inputs; only index differs.
+        assert_eq!(s0.prevouts_digest, s1.prevouts_digest);
+        assert_eq!(s0.outputs_digest, s1.outputs_digest);
+        assert_eq!(s0.input_index, 0);
+        assert_eq!(s1.input_index, 1);
+        assert_eq!(s1.encode().len(), 227);
+        assert_eq!(SighashPreimage::decode_exact(&s1.encode()), Ok(s1));
+    }
+
+    #[test]
+    fn spend_digests_reject_mismatched_metadata_lengths() {
+        let stub = |b: &[u8]| {
+            let mut out = [0u8; 32];
+            out[0] = b[0];
+            out
+        };
+        // Two inputs, one amount.
+        assert_eq!(
+            SpendDigests::prepare(
+                &stub,
+                &s1_inputs(),
+                &[5000],
+                &[[0xAA; 32], [0xBB; 32]],
+                &s1_outputs(),
+            ),
+            Err(CodecError::PrevoutMetadataLengthMismatch)
+        );
+        // Two inputs, one locking digest.
+        assert_eq!(
+            SpendDigests::prepare(
+                &stub,
+                &s1_inputs(),
+                &[5000, 7000],
+                &[[0xAA; 32]],
+                &s1_outputs(),
+            ),
+            Err(CodecError::PrevoutMetadataLengthMismatch)
+        );
+        // Extra metadata is also a mismatch.
+        assert_eq!(
+            SpendDigests::prepare(
+                &stub,
+                &s1_inputs(),
+                &[5000, 7000, 9000],
+                &[[0xAA; 32], [0xBB; 32]],
+                &s1_outputs(),
+            ),
+            Err(CodecError::PrevoutMetadataLengthMismatch)
+        );
     }
 
     #[test]

@@ -6,7 +6,7 @@ Rust↔Lean differential test in
 Valid vectors are produced by the proved codecs themselves; invalid
 vectors are byte streams the Rust decoder must reject with the named
 error class. Coverage follows the Wave 2 Tier-1 consensus spec
-(`rfcs/specs/wave2-tier1-consensus.md` v5.1 + PR #115 v5.2 points):
+(`rfcs/specs/wave2-tier1-consensus.md` v5.2 on `main`, merged #115):
 spec §8 `G-0`/`G-2` genesis fixtures (coinbase, `txid`/`wtxid`
 preimages with their SHA3-256 digests, both Merkle roots, headers,
 `block_id` preimages), the byte-order sensitivity pair, the three
@@ -418,6 +418,7 @@ signature. -/
 def witnessUnknownSchemeBytes : Bytes :=
   [0x01, 0x00, 0x03] ++ List.replicate 32 0xBB ++ List.replicate 7856 0xCC
 
+set_option maxHeartbeats 1600000 in
 def invalidVecs : List InvalidVec :=
   [ { name := "u8-empty", kind := "u8", error := "truncated", bytes := [] },
     { name := "u32le-truncated", kind := "u32le", error := "truncated",
@@ -628,7 +629,7 @@ def invalidVecs : List InvalidVec :=
 
 def vectorsJson : String :=
   "{\"codec\":\"RFC-006 bijective wire codecs (#87), Wave 2 Tier-1 " ++
-  "spec v5.1 + PR #115 v5.2 points: Lean wire-codec export; valid " ++
+  "spec v5.2 (merged #115): Lean wire-codec export; valid " ++
   "vectors re-encode byte-for-byte (digest = SHA3-256 of hex where " ++
   "present), invalid vectors must be rejected with the named " ++
   "error class\"," ++

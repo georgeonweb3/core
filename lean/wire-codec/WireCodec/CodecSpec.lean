@@ -4,10 +4,11 @@ CodecSpec.lean — RFC-006 compositional bijective wire codecs (#87).
 Specification of the canonical wire encoding for the Testnet v0
 `BlockHeader`, `Transaction` and `Block`, mirrored by
 `crates/core-types/src/codec.rs`. The byte-level target is
-`rfcs/specs/wave2-tier1-consensus.md` v5.1 on `main` (merged #112),
-with the two v5.2 points of PR #115 applied: §3.3 `canonicalNBits`
-includes the `expand(n_bits) ≤ 2^252` cap, and §4.4.1 fixes the
-sighash sub-digest element encodings. Where this file and the spec
+`rfcs/specs/wave2-tier1-consensus.md` v5.2 on `main` (merged #115):
+§3.3 `canonicalNBits` includes the `expand(n_bits) ≤ 2^252` cap,
+and §4.4.1 fixes the sighash sub-digest element encodings and
+their once-per-`Spend` sharing. Re-checked against the merged
+text. Where this file and the spec
 differ, the spec wins; the earlier 210-byte sighash and v1–v4
 mirrors are superseded. This issue is the wire codec only: the
 contextual and stateful rules that consume decoded values
@@ -176,7 +177,7 @@ def compactSizeDecode (bs : Bytes) : Option (U64 × Bytes) :=
   | [] => none
   | b :: rest =>
     if b.toNat < 253 then
-      some (⟨b.toNat, by have h := b.toNat_lt; omega⟩, rest)
+      some (⟨b.toNat, by have h : b.toNat < 256 := b.toBitVec.isLt; omega⟩, rest)
     else if b = 0xFD then
       match natLEDecode 2 rest with
       | some (v, r) =>
@@ -427,10 +428,10 @@ def taggedSumCodec {α β : Type} (t₁ t₂ : UInt8) (c₁ : Codec α)
 
 /-! ## Payloads (Wave 2 Tier-1 consensus spec §2, §4)
 
-Byte-level target: `rfcs/specs/wave2-tier1-consensus.md` v5.1 on
-`main` (merged #112), with the two v5.2 points of PR #115 applied
-(§3.3 `expand(n_bits) ≤ 2^252` cap inside `canonicalNBits`; §4.4.1
-sighash sub-digest element encodings). Where this file and the spec
+Byte-level target: `rfcs/specs/wave2-tier1-consensus.md` v5.2 on
+`main` (merged #115; §3.3 `expand(n_bits) ≤ 2^252` cap inside
+`canonicalNBits`; §4.4.1 sighash sub-digest element encodings,
+computed once per `Spend`). Where this file and the spec
 differ, the spec wins. Contextual/stateful rules that consume
 decoded values (ASERT, fork choice, PoW, spend authorization, value
 conservation, weight, coinbase-first block context) belong to #114
@@ -996,25 +997,60 @@ def lockingDigestOf (H : Bytes → Hash32) (scheme : SchemeId)
     (publicKey : Hash32) : Hash32 :=
   H (singleSigLockingPreimage scheme publicKey)
 
-/-- Build the §4.4 sighash preimage for one input of a `Spend`:
-sub-digests are computed from the inputs, the spent prevouts'
-amounts and locking digests (UTXO data, §4.4.1), and the outputs;
-`totalInputAtoms`/`feeAtoms` are the §4.3 value-conservation
-results supplied by the caller (#114 owns those checks). -/
-def sighashPreimageFor (H : Bytes → Hash32) (genesisId : Hash32)
-    (txVersion : VersionOne) (minSpendHeight : U64)
-    (inputs : List TxIn) (prevoutAmounts : List U64)
-    (prevoutLockingDigests : List Hash32) (outputs : List TxOut)
-    (totalInputAtoms feeAtoms : U64) (inputIndex : U32)
-    (scheme : SchemeId) : SighashPreimage where
+/-- The five §4.4.1 sub-digests shared by every input of a `Spend`,
+computed once per `Spend` (spec v5.2 §4.4.1: "Each sub-digest is
+computed once per `Spend` and shared by all of its inputs").
+Per-input sighash preimages are derived from this record with
+`SpendDigests.sighashPreimage`, which applies no hash. Mirrors
+`SpendDigests` in the Rust mirror. -/
+structure SpendDigests where
+  prevoutsDigest : Hash32
+  amountsDigest : Hash32
+  lockingDigestsDigest : Hash32
+  inputAgesDigest : Hash32
+  outputsDigest : Hash32
+deriving DecidableEq
+
+/-- Compute the five shared sub-digests for a `Spend` exactly once.
+`prevoutAmounts` and `prevoutLockingDigests` are the spent
+prevouts' UTXO data in input order (§4.4.1); both lengths must
+equal the input count, otherwise the count prefixes of `0x22`/`0x23`
+would silently disagree with `0x21`/`0x24` and this is `none`.
+UTXO lookup and value conservation stay with the caller (#114). -/
+def prepareSpendDigests (H : Bytes → Hash32) (inputs : List TxIn)
+    (prevoutAmounts : List U64)
+    (prevoutLockingDigests : List Hash32) (outputs : List TxOut) :
+    Option SpendDigests :=
+  if prevoutAmounts.length = inputs.length ∧
+      prevoutLockingDigests.length = inputs.length then
+    some {
+      prevoutsDigest := H (prevoutsDigestPreimage inputs)
+      amountsDigest := H (amountsDigestPreimage prevoutAmounts)
+      lockingDigestsDigest :=
+        H (lockingDigestsPreimage prevoutLockingDigests)
+      inputAgesDigest := H (inputAgesDigestPreimage inputs)
+      outputsDigest := H (outputsDigestPreimage outputs)
+    }
+  else
+    none
+
+/-- Derive the §4.4 sighash preimage for one input from the shared
+digests: no hashing, only `inputIndex` and `scheme` differ per
+input. `totalInputAtoms`/`feeAtoms` are the §4.3
+value-conservation results supplied by the caller (#114 owns those
+checks). -/
+def SpendDigests.sighashPreimage (d : SpendDigests)
+    (genesisId : Hash32) (txVersion : VersionOne)
+    (minSpendHeight : U64) (totalInputAtoms feeAtoms : U64)
+    (inputIndex : U32) (scheme : SchemeId) : SighashPreimage where
   genesisId := genesisId
   txVersion := txVersion
   minSpendHeight := minSpendHeight
-  prevoutsDigest := H (prevoutsDigestPreimage inputs)
-  amountsDigest := H (amountsDigestPreimage prevoutAmounts)
-  lockingDigestsDigest := H (lockingDigestsPreimage prevoutLockingDigests)
-  inputAgesDigest := H (inputAgesDigestPreimage inputs)
-  outputsDigest := H (outputsDigestPreimage outputs)
+  prevoutsDigest := d.prevoutsDigest
+  amountsDigest := d.amountsDigest
+  lockingDigestsDigest := d.lockingDigestsDigest
+  inputAgesDigest := d.inputAgesDigest
+  outputsDigest := d.outputsDigest
   totalInputAtoms := totalInputAtoms
   feeAtoms := feeAtoms
   inputIndex := inputIndex

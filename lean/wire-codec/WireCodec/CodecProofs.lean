@@ -32,8 +32,16 @@ theorem pow256_add : ∀ a b : Nat, 256 ^ (a + b) = 256 ^ a * 256 ^ b
 theorem pow256_le {a b : Nat} (h : a ≤ b) : 256 ^ a ≤ 256 ^ b :=
   Nat.pow_le_pow_right (by omega) h
 
-theorem pow256_lt {a b : Nat} (h : a < b) : 256 ^ a < 256 ^ b :=
-  Nat.pow_lt_pow_right (by omega) h
+theorem pow256_lt {a b : Nat} (h : a < b) : 256 ^ a < 256 ^ b := by
+  obtain ⟨k, hk⟩ : ∃ k, b = a + (k + 1) := ⟨b - a - 1, by omega⟩
+  rw [hk, Nat.pow_add]
+  have h1 : 0 < 256 ^ a := Nat.pow_pos (by omega)
+  have h2 : 256 ≤ 256 ^ (k + 1) := by
+    calc 256 = 256 ^ 1 := (Nat.pow_one 256).symm
+    _ ≤ 256 ^ (k + 1) := Nat.pow_le_pow_right (by omega) (by omega)
+  have h3 : (1 : Nat) < 256 ^ (k + 1) := by omega
+  calc 256 ^ a = 256 ^ a * 1 := (Nat.mul_one _).symm
+  _ < 256 ^ a * 256 ^ (k + 1) := Nat.mul_lt_mul_of_pos_left h3 h1
 
 /-- `take` of an append at the left length. -/
 theorem take_append_length {α : Type} :
@@ -51,11 +59,19 @@ theorem drop_append_length {α : Type} :
       simp only [List.length_cons, List.cons_append, List.drop_succ_cons]
       exact drop_append_length xs l₂
 
-theorem ofNat_toNat (b : UInt8) : UInt8.ofNat b.toNat = b := by
-  apply UInt8.toNat_inj.mp
-  simp
-
 theorem toNat_ofNat (n : Nat) : (UInt8.ofNat n).toNat = n % 256 := rfl
+
+/-- `UInt8` extensionality via `toNat` (core lemma name differs
+across Lean versions; this form builds on v4.14 and v4.36). -/
+theorem uint8_ext (a b : UInt8) (h : a.toNat = b.toNat) : a = b := by
+  have h2 : a.toBitVec = b.toBitVec := BitVec.eq_of_toNat_eq h
+  cases a; cases b; simp_all
+
+theorem ofNat_toNat (b : UInt8) : UInt8.ofNat b.toNat = b := by
+  apply uint8_ext
+  rw [toNat_ofNat]
+  have hb : b.toNat < 256 := b.toBitVec.isLt
+  omega
 
 /-! ## Fixed-width little-endian laws -/
 
@@ -85,14 +101,14 @@ theorem natLEBytes_natLEValue :
   | k + 1, [], h => by simp at h
   | k + 1, b :: bs, h => by
       have hlen : bs.length = k := by simp at h; omega
-      have hb := b.toNat_lt
+      have hb : b.toNat < 256 := b.toBitVec.isLt
       have ih := natLEBytes_natLEValue k bs hlen
       simp only [natLEValue, natLEBytes]
       have hmod : (b.toNat + 256 * natLEValue bs) % 256 = b.toNat := by omega
       have hdiv : (b.toNat + 256 * natLEValue bs) / 256 = natLEValue bs := by
         omega
       have hbyte : UInt8.ofNat (b.toNat + 256 * natLEValue bs) = b := by
-        apply UInt8.toNat_inj.mp
+        apply uint8_ext
         rw [toNat_ofNat, hmod]
       rw [hbyte, hdiv, ih]
 
@@ -103,7 +119,7 @@ theorem natLEValue_bound :
   | k + 1, [], h => by simp at h
   | k + 1, b :: bs, h => by
       have hlen : bs.length = k := by simp at h; omega
-      have hb := b.toNat_lt
+      have hb : b.toNat < 256 := b.toBitVec.isLt
       have ih := natLEValue_bound k bs hlen
       have hpos := pow256_pos k
       simp only [natLEValue]
@@ -1819,7 +1835,8 @@ theorem count32_prefix_injective {n₁ n₂ : Nat} {r₁ r₂ : Bytes}
     n₁ = n₂ ∧ r₁ = r₂ := by
   have hpow : (256 : Nat) ^ 4 = 4294967296 := by decide
   have htake : natLEBytes 4 n₁ = natLEBytes 4 n₂ := by
-    have h1 := congrArg (fun l => l.take 4) h
+    have h1 : (natLEBytes 4 n₁ ++ r₁).take 4 =
+        (natLEBytes 4 n₂ ++ r₂).take 4 := congrArg _ h
     rw [take_append_of_length_eq (natLEBytes_length 4 n₁),
       take_append_of_length_eq (natLEBytes_length 4 n₂)] at h1
     exact h1
@@ -1829,7 +1846,8 @@ theorem count32_prefix_injective {n₁ n₂ : Nat} {r₁ r₂ : Bytes}
       natLEValue_natLEBytes 4 n₂ (by omega)] at h1
     exact h1
   have hdrop : r₁ = r₂ := by
-    have h1 := congrArg (fun l => l.drop 4) h
+    have h1 : (natLEBytes 4 n₁ ++ r₁).drop 4 =
+        (natLEBytes 4 n₂ ++ r₂).drop 4 := congrArg _ h
     rw [drop_append_of_length_eq (natLEBytes_length 4 n₁),
       drop_append_of_length_eq (natLEBytes_length 4 n₂)] at h1
     exact h1
@@ -1842,7 +1860,8 @@ theorem count64_root_injective {c₁ c₂ : Nat} {r₁ r₂ : Hash32}
     c₁ = c₂ ∧ r₁ = r₂ := by
   have hpow : (256 : Nat) ^ 8 = 18446744073709551616 := by decide
   have htake : natLEBytes 8 c₁ = natLEBytes 8 c₂ := by
-    have h1 := congrArg (fun l => l.take 8) h
+    have h1 : (natLEBytes 8 c₁ ++ r₁.1).take 8 =
+        (natLEBytes 8 c₂ ++ r₂.1).take 8 := congrArg _ h
     rw [take_append_of_length_eq (natLEBytes_length 8 c₁),
       take_append_of_length_eq (natLEBytes_length 8 c₂)] at h1
     exact h1
@@ -1852,7 +1871,8 @@ theorem count64_root_injective {c₁ c₂ : Nat} {r₁ r₂ : Hash32}
       natLEValue_natLEBytes 8 c₂ (by omega)] at h1
     exact h1
   have hdrop : r₁.1 = r₂.1 := by
-    have h1 := congrArg (fun l => l.drop 8) h
+    have h1 : (natLEBytes 8 c₁ ++ r₁.1).drop 8 =
+        (natLEBytes 8 c₂ ++ r₂.1).drop 8 := congrArg _ h
     rw [drop_append_of_length_eq (natLEBytes_length 8 c₁),
       drop_append_of_length_eq (natLEBytes_length 8 c₂)] at h1
     exact h1
@@ -1873,12 +1893,14 @@ theorem identifier_preimages : IdentifierPreimagesStmt := by
     unfold wtxidPreimage at h
     have htail : a.1 ++ b.1 = c.1 ++ d.1 := congrArg List.tail h
     have htake : a.1 = c.1 := by
-      have h1 := congrArg (fun l => l.take 32) htail
+      have h1 : (a.1 ++ b.1).take 32 = (c.1 ++ d.1).take 32 :=
+        congrArg _ htail
       rw [take_append_of_length_eq a.2,
         take_append_of_length_eq c.2] at h1
       exact h1
     have hdrop : b.1 = d.1 := by
-      have h1 := congrArg (fun l => l.drop 32) htail
+      have h1 : (a.1 ++ b.1).drop 32 = (c.1 ++ d.1).drop 32 :=
+        congrArg _ htail
       rw [drop_append_of_length_eq a.2,
         drop_append_of_length_eq c.2] at h1
       exact h1
@@ -2015,7 +2037,10 @@ below mirrors `crates/core-types/src/merkle.rs` so the wrappers can
 be exercised concretely (single-leaf and padding shapes are
 checked against the Python reference in `verify/verify_vectors.py`);
 when `DomainMerkleSpec.lean` lands in #101, the wrappers import it
-directly and this instantiation is retired. -/
+directly and this instantiation is retired. Explicit split (review
+2026-12-12): #101 was still open, so the shared-tree import
+acceptance item of #87 is split out and stays tracked on #87/#101;
+this PR does not close #87 until that wiring lands. -/
 
 /-- One pairwise folding level of the padded Merkle tree. -/
 def merklePairLevel (H : Bytes → Hash32) : List Hash32 → List Hash32
@@ -2053,7 +2078,8 @@ theorem domainMerkleRootImpl_two (H : Bytes → Hash32)
     (a b : Hash32) :
     domainMerkleRootImpl H [a, b] =
       some (H (0x01 :: ((H (0x00 :: a.1)).1 ++ (H (0x00 :: b.1)).1))) := by
-  simp [domainMerkleRootImpl, merkleFold, merklePairLevel]
+  have hw : (2 : Nat) ^ (Nat.log2 1 + 1) = 2 := by first | decide | simp [Nat.log2]
+  simp [domainMerkleRootImpl, merkleFold, merklePairLevel, hw]
 
 theorem domainMerkleRootImpl_three (H : Bytes → Hash32)
     (a b c : Hash32) :
@@ -2061,7 +2087,8 @@ theorem domainMerkleRootImpl_three (H : Bytes → Hash32)
       some (H (0x01 ::
         ((H (0x01 :: ((H (0x00 :: a.1)).1 ++ (H (0x00 :: b.1)).1))).1 ++
           (H (0x01 :: ((H (0x00 :: c.1)).1 ++ (H [0x02]).1))).1))) := by
-  simp [domainMerkleRootImpl, merkleFold, merklePairLevel]
+  have hw : (2 : Nat) ^ (Nat.log2 2 + 1) = 4 := by first | decide | simp [Nat.log2]
+  simp [domainMerkleRootImpl, merkleFold, merklePairLevel, hw]
 
 theorem txMerkleRootOf_single (H : Bytes → Hash32) (x : Hash32) :
     txMerkleRootOf H domainMerkleRootImpl [x] =
@@ -2327,6 +2354,7 @@ example : inputAgesDigestPreimage s1Inputs = [0x24, 0x02, 0x00, 0x00, 0x00, 0x00
 example : outputsDigestPreimage s1Outputs = [0x25, 0x02, 0x00, 0x00, 0x00, 0x00, 0x28, 0x23, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x01, 0xe8, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x70, 0x71, 0x72] := by
   decide
 
+set_option maxRecDepth 8192 in
 /-- The `S-1` sighash preimage (227 B) encodes byte-for-byte
 against the Python reference (genesis = `G-0` `block_id`, digests
 from §4.4.1, `input_index = 1`). -/

@@ -3,7 +3,7 @@
 //!
 //! Every vector in `vectors/codec_vectors.json` is emitted by the
 //! Lean exporter `lean/wire-codec/ExportVectors.lean` from the proved
-//! codecs (spec v5.1 + PR #115 v5.2 points). Valid vectors must
+//! codecs (spec v5.2 on `main`, merged #115). Valid vectors must
 //! decode and re-encode byte-for-byte, and every `digest` field must
 //! recompute as SHA3-256 of the vector bytes (a test-only Keccak
 //! implementation below, so the crate stays zero-dependency).
@@ -13,10 +13,11 @@
 use core_types::codec::{
     amounts_digest_preimage, block_id_preimage, input_ages_digest_preimage,
     locking_digest_preimage, locking_digests_preimage, outputs_digest_preimage,
-    prevouts_digest_preimage, single_sig_locking_preimage, tx_merkle_root_preimage, txid_preimage,
-    witness_commitment_root_preimage, witness_hash_preimage, write_compact_size, wtxid_preimage,
-    BaseTx, Block, BlockHeader, CodecError, Cursor, InputWitness, SchemeId, SighashPreimage,
-    Transaction, TxIn, TxOut, TxWitness, BLOCK_ID_DOMAIN, INPUT_WITNESS_LEN, LOCKING_DIGEST_DOMAIN,
+    prevouts_digest_preimage, single_sig_locking_preimage, tx_merkle_root, tx_merkle_root_preimage,
+    txid, txid_preimage, witness_commitment_root, witness_commitment_root_preimage, witness_hash,
+    witness_hash_preimage, write_compact_size, wtxid, wtxid_preimage, BaseTx, Block, BlockHeader,
+    CodecError, Cursor, InputWitness, SchemeId, SighashPreimage, SpendDigests, Transaction, TxIn,
+    TxOut, TxWitness, BLOCK_ID_DOMAIN, INPUT_WITNESS_LEN, LOCKING_DIGEST_DOMAIN,
     PREVOUTS_DIGEST_DOMAIN, SIGHASH_PREIMAGE_LEN, TXID_DOMAIN, TX_MERKLE_ROOT_DOMAIN,
     WITNESS_COMMITMENT_ROOT_DOMAIN, WITNESS_HASH_DOMAIN, WTXID_DOMAIN,
 };
@@ -762,4 +763,139 @@ fn genesis_and_s1_vectors_match_spec_anchors() {
 fn scheme_ids_in_vectors_are_closed_genesis_set() {
     assert_eq!(SchemeId::from_byte(1).unwrap().to_byte(), 1);
     assert_eq!(SchemeId::from_byte(2).unwrap().to_byte(), 2);
+}
+
+#[test]
+fn root_helpers_reproduce_g0_g2_header_roots() {
+    let root = Parser {
+        chars: VECTORS_JSON.chars().peekable(),
+    }
+    .value();
+    let find = |name: &str| -> Vec<u8> {
+        for v in as_arr(get(&root, "valid")) {
+            if as_str(get(v, "name")) == name {
+                return from_hex(as_str(get(v, "hex")));
+            }
+        }
+        panic!("missing vector {name}");
+    };
+    // For G-0 and G-2: derive txid/wtxid from the coinbase and the
+    // empty witness through the actual helpers (not fixture
+    // literals), then both root helpers must reproduce the roots
+    // committed in the decoded header.
+    for (coinbase, header) in [
+        ("base-tx-g0-coinbase", "header-g0"),
+        ("base-tx-g2-coinbase", "header-g2"),
+    ] {
+        let base = BaseTx::decode_exact(&find(coinbase)).expect("coinbase decodes");
+        let witness =
+            TxWitness::decode_exact(&find("tx-witness-empty")).expect("empty witness decodes");
+        let tx = Transaction { base, witness };
+        let txid = txid(&sha3_256, &tx.base);
+        let wtxid = wtxid(&sha3_256, &tx);
+        // witness_hash composition is exercised inside wtxid; check
+        // it directly too.
+        assert_eq!(
+            witness_hash(&sha3_256, &tx.witness),
+            sha3_256(&witness_hash_preimage(&tx.witness))
+        );
+        let header = BlockHeader::decode_exact(&find(header)).expect("header decodes");
+        assert_eq!(
+            tx_merkle_root(&sha3_256, &[txid]),
+            Some(header.tx_merkle_root),
+            "{coinbase}: tx_merkle_root helper must match header"
+        );
+        assert_eq!(
+            witness_commitment_root(&sha3_256, &[wtxid]),
+            Some(header.witness_commitment_root),
+            "{coinbase}: witness_commitment_root helper must match header"
+        );
+    }
+}
+
+#[test]
+fn spend_digests_shared_once_s1_message_and_mismatch() {
+    // S-1 (§4.4.1): two inputs, amounts 5000/7000, locking digests
+    // [0xaa;32]/[0xbb;32], outputs Spendable 9000/[0xcc;32] +
+    // BurnData 1000/"pqr". Genesis id is block_id(G-0).
+    let inputs = vec![
+        TxIn {
+            prev_txid: [0x11; 32],
+            prev_vout: 0,
+            min_input_age_blocks: 0,
+        },
+        TxIn {
+            prev_txid: [0x22; 32],
+            prev_vout: 3,
+            min_input_age_blocks: 720,
+        },
+    ];
+    let outputs = vec![
+        TxOut::spendable(9_000, [0xCC; 32]).expect("spendable output"),
+        TxOut::burn_data(1_000, b"pqr".to_vec()).expect("burn output"),
+    ];
+    let calls = std::cell::Cell::new(0usize);
+    let counting = |b: &[u8]| {
+        calls.set(calls.get() + 1);
+        sha3_256(b)
+    };
+    let digests = SpendDigests::prepare(
+        &counting,
+        &inputs,
+        &[5_000, 7_000],
+        &[[0xAA; 32], [0xBB; 32]],
+        &outputs,
+    )
+    .expect("S-1 metadata lengths match");
+    assert_eq!(
+        to_hex(&digests.prevouts_digest),
+        "bf696494ea2da8b66705380c73e684aecb2ba744a2868e7addc614f16367d53c"
+    );
+    assert_eq!(
+        to_hex(&digests.amounts_digest),
+        "1732e98c027c1ab3bbc4065a319cd7c309c33916aa9f48eefae1d1503c9f2b9c"
+    );
+    assert_eq!(
+        to_hex(&digests.locking_digests_digest),
+        "8faa6342bb8b5962bcac62bf1b8d89df95a7fa14be5037551355ed4e6c6ebc6a"
+    );
+    assert_eq!(
+        to_hex(&digests.input_ages_digest),
+        "0701f2173be5948b201798c3f2c0cb3ed7ea2f0a5027b92607f561d6c191eec8"
+    );
+    assert_eq!(
+        to_hex(&digests.outputs_digest),
+        "aad76dd42281c5f9352a12b0e4d0bc0d1db93caea70dd527d468078a00b62ce8"
+    );
+    let genesis_id: [u8; 32] =
+        from_hex("1ce1c3569331b2e18dc02c15bc65163edba6048f3d095e7894cf938d50560ad3")
+            .try_into()
+            .expect("32-byte genesis id");
+    let s0 = digests.sighash_preimage(genesis_id, 0, 12_000, 2_000, 0, SchemeId::SlhDsaSha2);
+    let s1 = digests.sighash_preimage(genesis_id, 0, 12_000, 2_000, 1, SchemeId::SlhDsaSha2);
+    // Five shared sub-digest hash calls total for both indices.
+    assert_eq!(calls.get(), 5);
+    // Index 1 message matches the published §4.4.1 S-1 message.
+    assert_eq!(
+        to_hex(&sha3_256(&s1.encode())),
+        "381e9c52663f7459979e2ebf52f0690cdc267375a5b364bd2e8a61e67015e02f"
+    );
+    assert_eq!(s0.prevouts_digest, s1.prevouts_digest);
+    assert_ne!(s0.encode(), s1.encode());
+    // Mismatched metadata lengths are rejected before hashing.
+    assert_eq!(
+        SpendDigests::prepare(
+            &counting,
+            &inputs,
+            &[5_000],
+            &[[0xAA; 32], [0xBB; 32]],
+            &outputs,
+        ),
+        Err(CodecError::PrevoutMetadataLengthMismatch)
+    );
+    assert_eq!(
+        SpendDigests::prepare(&counting, &inputs, &[5_000, 7_000], &[[0xAA; 32]], &outputs,),
+        Err(CodecError::PrevoutMetadataLengthMismatch)
+    );
+    assert_eq!(calls.get(), 5);
 }
