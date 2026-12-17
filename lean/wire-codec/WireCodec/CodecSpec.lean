@@ -4,7 +4,7 @@ CodecSpec.lean — RFC-006 compositional bijective wire codecs (#87).
 Specification of the canonical wire encoding for the Testnet v0
 `BlockHeader`, `Transaction` and `Block`, mirrored by
 `crates/core-types/src/codec.rs`. The byte-level target is
-`rfcs/specs/wave2-tier1-consensus.md` v5.2 on `main` (merged #115):
+`rfcs/specs/wave2-tier1-consensus.md` v5.3 on (wire rules unchanged from v5.2; v5.3 is the §5 emission update) on `main` (merged #115):
 §3.3 `canonicalNBits` includes the `expand(n_bits) ≤ 2^252` cap,
 and §4.4.1 fixes the sighash sub-digest element encodings and
 their once-per-`Spend` sharing. Re-checked against the merged
@@ -428,7 +428,7 @@ def taggedSumCodec {α β : Type} (t₁ t₂ : UInt8) (c₁ : Codec α)
 
 /-! ## Payloads (Wave 2 Tier-1 consensus spec §2, §4)
 
-Byte-level target: `rfcs/specs/wave2-tier1-consensus.md` v5.2 on
+Byte-level target: `rfcs/specs/wave2-tier1-consensus.md` v5.3 on (wire rules unchanged from v5.2; v5.3 is the §5 emission update) on
 `main` (merged #115; §3.3 `expand(n_bits) ≤ 2^252` cap inside
 `canonicalNBits`; §4.4.1 sighash sub-digest element encodings,
 computed once per `Spend`). Where this file and the spec

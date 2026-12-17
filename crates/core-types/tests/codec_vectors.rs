@@ -721,20 +721,20 @@ fn genesis_and_s1_vectors_match_spec_anchors() {
     assert_eq!(find("tx-g0"), vec![0u8; 12]);
     assert_eq!(find("tx-witness-empty"), vec![0x00]);
     let g0 = Transaction::decode_exact(&find("tx-g0")).expect("G-0 tx decodes");
-    assert_eq!(g0.base.coinbase_height(), Some(0));
+    assert_eq!(g0.base().coinbase_height(), Some(0));
     assert_eq!(
-        to_hex(&sha3_256(&txid_preimage(&g0.base))),
+        to_hex(&sha3_256(&txid_preimage(&g0.base()))),
         "04c201f85150b3b9c157fb4cc47738bee9c8703cbe1446bb4640344ab0c84d9c"
     );
     assert_eq!(
-        to_hex(&sha3_256(&witness_hash_preimage(&g0.witness))),
+        to_hex(&sha3_256(&witness_hash_preimage(&g0.witness()))),
         "fc7db002e53e3950727d62e261d9b6ad0eb6c39071b82f43c94b699f29b91b81"
     );
     // Coinbase refine cases: h1-empty accepts; h0-with-outputs is an
     // invalid vector (covered above), here the height separation.
     let h1 = BaseTx::decode_exact(&find("base-tx-coinbase-h1-empty")).expect("h1 coinbase decodes");
     assert_eq!(h1.coinbase_height(), Some(1));
-    assert_ne!(txid_preimage(&g0.base), txid_preimage(&h1));
+    assert_ne!(txid_preimage(&g0.base()), txid_preimage(&h1));
     // S-1: sub-digest digests and the 227-byte sighash message.
     assert_eq!(
         to_hex(&sha3_256(&find("prevouts-digest-preimage-s1"))),
@@ -750,11 +750,11 @@ fn genesis_and_s1_vectors_match_spec_anchors() {
     );
     // Block framing: the G-0 block's first tx is the genesis coinbase.
     let block = Block::decode_exact(&find("block-g0")).expect("G-0 block decodes");
-    assert_eq!(block.txs.len(), 1);
+    assert_eq!(block.txs().len(), 1);
     assert!(block.contextual_valid(0));
     assert!(!block.contextual_valid(1));
     assert_eq!(
-        to_hex(&sha3_256(&block_id_preimage(&block.header))),
+        to_hex(&sha3_256(&block_id_preimage(&block.header()))),
         "1ce1c3569331b2e18dc02c15bc65163edba6048f3d095e7894cf938d50560ad3"
     );
 }
@@ -790,24 +790,24 @@ fn root_helpers_reproduce_g0_g2_header_roots() {
         let base = BaseTx::decode_exact(&find(coinbase)).expect("coinbase decodes");
         let witness =
             TxWitness::decode_exact(&find("tx-witness-empty")).expect("empty witness decodes");
-        let tx = Transaction { base, witness };
-        let txid = txid(&sha3_256, &tx.base);
+        let tx = Transaction::new(base, witness).expect("consistent tx");
+        let txid = txid(&sha3_256, &tx.base());
         let wtxid = wtxid(&sha3_256, &tx);
         // witness_hash composition is exercised inside wtxid; check
         // it directly too.
         assert_eq!(
-            witness_hash(&sha3_256, &tx.witness),
-            sha3_256(&witness_hash_preimage(&tx.witness))
+            witness_hash(&sha3_256, &tx.witness()),
+            sha3_256(&witness_hash_preimage(&tx.witness()))
         );
         let header = BlockHeader::decode_exact(&find(header)).expect("header decodes");
         assert_eq!(
             tx_merkle_root(&sha3_256, &[txid]),
-            Some(header.tx_merkle_root),
+            Some(header.tx_merkle_root()),
             "{coinbase}: tx_merkle_root helper must match header"
         );
         assert_eq!(
             witness_commitment_root(&sha3_256, &[wtxid]),
-            Some(header.witness_commitment_root),
+            Some(header.witness_commitment_root()),
             "{coinbase}: witness_commitment_root helper must match header"
         );
     }
@@ -880,7 +880,7 @@ fn spend_digests_shared_once_s1_message_and_mismatch() {
         to_hex(&sha3_256(&s1.encode())),
         "381e9c52663f7459979e2ebf52f0690cdc267375a5b364bd2e8a61e67015e02f"
     );
-    assert_eq!(s0.prevouts_digest, s1.prevouts_digest);
+    assert_eq!(s0.prevouts_digest(), s1.prevouts_digest());
     assert_ne!(s0.encode(), s1.encode());
     // Mismatched metadata lengths are rejected before hashing.
     assert_eq!(

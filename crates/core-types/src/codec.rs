@@ -3,7 +3,7 @@
 //! `lean/wire-codec/WireCodec/CodecSpec.lean` and its Law1/Law2 proofs
 //! in `CodecProofs.lean`.
 //!
-//! Byte-level target: `rfcs/specs/wave2-tier1-consensus.md` v5.2 on
+//! Byte-level target: `rfcs/specs/wave2-tier1-consensus.md` v5.3 on (wire rules unchanged from v5.2; v5.3 is the §5 emission update) on
 //! `main` (merged #115), including the §3.3
 //! `expand(n_bits) <= 2^252` cap inside `canonicalNBits` and the
 //! §4.4.1 sighash sub-digest element encodings, re-checked against
@@ -443,25 +443,70 @@ pub fn is_canonical_n_bits(x: u32) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockHeader {
     /// `nonce[0..32]`.
-    pub nonce: [u8; 32],
+    nonce: [u8; 32],
     /// `prev_hash[32..64]`.
-    pub prev_hash: [u8; 32],
+    prev_hash: [u8; 32],
     /// `tx_merkle_root[64..96]`.
-    pub tx_merkle_root: [u8; 32],
+    tx_merkle_root: [u8; 32],
     /// `witness_commitment_root[96..128]`.
-    pub witness_commitment_root: [u8; 32],
+    witness_commitment_root: [u8; 32],
     /// `timestamp_u64le[128..136]`, at most `2^40`.
-    pub timestamp: u64,
+    timestamp: u64,
     /// `n_bits_u32le[136..140]`, §3.3 canonical.
-    pub n_bits: u32,
+    n_bits: u32,
     /// `version_u32le[140..144]`, exactly 1.
-    pub version: u32,
+    version: u32,
 }
 
 /// Serialised length of a `BlockHeader`.
 pub const BLOCK_HEADER_LEN: usize = 144;
 
 impl BlockHeader {
+    /// Build a header, enforcing the §2.1/§3.3 refines. Fields are
+    /// private so invalid headers are unrepresentable.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        nonce: [u8; 32],
+        prev_hash: [u8; 32],
+        tx_merkle_root: [u8; 32],
+        witness_commitment_root: [u8; 32],
+        timestamp: u64,
+        n_bits: u32,
+        version: u32,
+    ) -> Result<BlockHeader, CodecError> {
+        let h = BlockHeader {
+            nonce,
+            prev_hash,
+            tx_merkle_root,
+            witness_commitment_root,
+            timestamp,
+            n_bits,
+            version,
+        };
+        h.validate()?;
+        Ok(h)
+    }
+    pub fn nonce(&self) -> [u8; 32] {
+        self.nonce
+    }
+    pub fn prev_hash(&self) -> [u8; 32] {
+        self.prev_hash
+    }
+    pub fn tx_merkle_root(&self) -> [u8; 32] {
+        self.tx_merkle_root
+    }
+    pub fn witness_commitment_root(&self) -> [u8; 32] {
+        self.witness_commitment_root
+    }
+    pub fn timestamp(&self) -> u64 {
+        self.timestamp
+    }
+    pub fn n_bits(&self) -> u32 {
+        self.n_bits
+    }
+    pub fn version(&self) -> u32 {
+        self.version
+    }
     /// Check the §2.1/§3.3 refines on a value built in memory.
     pub fn validate(&self) -> Result<(), CodecError> {
         if self.timestamp > MAX_CONSENSUS_TIMESTAMP {
@@ -542,7 +587,11 @@ pub const MAX_BLOCK_TXS: u64 = 4096;
 /// `0x01` BurnData (10..90 B). One tagged codec serves coinbase and
 /// spends; the coinbase Spendable-only rule is a `BaseTx` refine.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TxOut {
+pub struct TxOut {
+    inner: TxOutInner,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TxOutInner {
     /// A spendable output: amount `1..=MAX_SUPPLY_ATOMS` plus the
     /// locking digest committing to the spending template.
     Spendable {
@@ -567,9 +616,11 @@ impl TxOut {
         if amount < 1 || amount > MAX_SUPPLY_ATOMS {
             return Err(CodecError::AmountOutOfRange);
         }
-        Ok(TxOut::Spendable {
-            amount,
-            locking_digest,
+        Ok(TxOut {
+            inner: TxOutInner::Spendable {
+                amount,
+                locking_digest,
+            },
         })
     }
 
@@ -582,22 +633,69 @@ impl TxOut {
         if payload.len() as u64 > MAX_BURN_PAYLOAD {
             return Err(CodecError::VecTooLong);
         }
-        Ok(TxOut::BurnData {
-            burn_amount,
-            payload,
+        Ok(TxOut {
+            inner: TxOutInner::BurnData {
+                burn_amount,
+                payload,
+            },
         })
     }
 
     /// True when this output is Spendable.
     pub fn is_spendable(&self) -> bool {
-        matches!(self, TxOut::Spendable { .. })
+        matches!(self.inner, TxOutInner::Spendable { .. })
     }
 
+    pub fn validate(&self) -> Result<(), CodecError> {
+        match &self.inner {
+            TxOutInner::Spendable { amount, .. } => {
+                if *amount < 1 || *amount > MAX_SUPPLY_ATOMS {
+                    return Err(CodecError::AmountOutOfRange);
+                }
+            }
+            TxOutInner::BurnData {
+                burn_amount,
+                payload,
+            } => {
+                if *burn_amount > MAX_SUPPLY_ATOMS {
+                    return Err(CodecError::AmountOutOfRange);
+                }
+                if payload.len() as u64 > MAX_BURN_PAYLOAD {
+                    return Err(CodecError::VecTooLong);
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn amount(&self) -> Option<u64> {
+        match self.inner {
+            TxOutInner::Spendable { amount, .. } => Some(amount),
+            _ => None,
+        }
+    }
+    pub fn burn_amount(&self) -> Option<u64> {
+        match self.inner {
+            TxOutInner::BurnData { burn_amount, .. } => Some(burn_amount),
+            _ => None,
+        }
+    }
+    pub fn locking_digest(&self) -> Option<[u8; 32]> {
+        match self.inner {
+            TxOutInner::Spendable { locking_digest, .. } => Some(locking_digest),
+            _ => None,
+        }
+    }
+    pub fn payload(&self) -> Option<&[u8]> {
+        match &self.inner {
+            TxOutInner::BurnData { payload, .. } => Some(payload),
+            _ => None,
+        }
+    }
     /// The §4.1 tag byte (`0x00` Spendable, `0x01` BurnData).
     pub fn tag(&self) -> u8 {
-        match self {
-            TxOut::Spendable { .. } => 0x00,
-            TxOut::BurnData { .. } => 0x01,
+        match self.inner {
+            TxOutInner::Spendable { .. } => 0x00,
+            TxOutInner::BurnData { .. } => 0x01,
         }
     }
 
@@ -610,8 +708,8 @@ impl TxOut {
     }
 
     fn encode_into(&self, out: &mut Vec<u8>) {
-        match self {
-            TxOut::Spendable {
+        match &self.inner {
+            TxOutInner::Spendable {
                 amount,
                 locking_digest,
             } => {
@@ -619,7 +717,7 @@ impl TxOut {
                 out.extend_from_slice(&amount.to_le_bytes());
                 out.extend_from_slice(locking_digest);
             }
-            TxOut::BurnData {
+            TxOutInner::BurnData {
                 burn_amount,
                 payload,
             } => {
@@ -641,9 +739,11 @@ impl TxOut {
                 return Err(CodecError::AmountOutOfRange);
             }
             let locking_digest = cur.read_hash32()?;
-            return Ok(TxOut::Spendable {
-                amount,
-                locking_digest,
+            return Ok(TxOut {
+                inner: TxOutInner::Spendable {
+                    amount,
+                    locking_digest,
+                },
             });
         }
         if tag == 0x01 {
@@ -652,9 +752,11 @@ impl TxOut {
                 return Err(CodecError::AmountOutOfRange);
             }
             let payload = cur.read_bounded_bytes(MAX_BURN_PAYLOAD)?;
-            return Ok(TxOut::BurnData {
-                burn_amount,
-                payload,
+            return Ok(TxOut {
+                inner: TxOutInner::BurnData {
+                    burn_amount,
+                    payload,
+                },
             });
         }
         Err(CodecError::InvalidTag)
@@ -723,7 +825,11 @@ impl TxIn {
 /// tag `0x01` Spend. Everything `txid` commits to; no `scheme_id`,
 /// public-key or signature bytes appear here.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BaseTx {
+pub struct BaseTx {
+    inner: BaseTxInner,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BaseTxInner {
     /// The coinbase at a block height. The height rides in the
     /// encoding, so coinbases at distinct heights have distinct
     /// encodings and distinct `txid` preimages.
@@ -763,11 +869,16 @@ impl BaseTx {
         if outputs.len() as u64 > MAX_TX_OUTPUTS {
             return Err(CodecError::VecTooLong);
         }
+        for o in &outputs {
+            o.validate()?;
+        }
         check_coinbase_outputs(block_height, &outputs)?;
-        Ok(BaseTx::Coinbase {
-            block_height,
-            miner_tag,
-            outputs,
+        Ok(BaseTx {
+            inner: BaseTxInner::Coinbase {
+                block_height,
+                miner_tag,
+                outputs,
+            },
         })
     }
 
@@ -788,40 +899,113 @@ impl BaseTx {
         if inputs.len() as u64 > MAX_TX_INPUTS || outputs.len() as u64 > MAX_TX_OUTPUTS {
             return Err(CodecError::VecTooLong);
         }
-        Ok(BaseTx::Spend {
-            tx_version,
-            min_spend_height,
-            inputs,
-            outputs,
+        for o in &outputs {
+            o.validate()?;
+        }
+        Ok(BaseTx {
+            inner: BaseTxInner::Spend {
+                tx_version,
+                min_spend_height,
+                inputs,
+                outputs,
+            },
         })
     }
 
+    pub fn validate(&self) -> Result<(), CodecError> {
+        match &self.inner {
+            BaseTxInner::Coinbase {
+                block_height,
+                miner_tag,
+                outputs,
+            } => {
+                if miner_tag.len() as u64 > MAX_MINER_TAG || outputs.len() as u64 > MAX_TX_OUTPUTS {
+                    return Err(CodecError::VecTooLong);
+                }
+                for o in outputs {
+                    o.validate()?;
+                }
+                check_coinbase_outputs(*block_height, outputs)
+            }
+            BaseTxInner::Spend {
+                tx_version,
+                inputs,
+                outputs,
+                ..
+            } => {
+                if *tx_version != 1 {
+                    return Err(CodecError::InvalidTxVersion);
+                }
+                if inputs.is_empty() || outputs.is_empty() {
+                    return Err(CodecError::EmptyVector);
+                }
+                if inputs.len() as u64 > MAX_TX_INPUTS || outputs.len() as u64 > MAX_TX_OUTPUTS {
+                    return Err(CodecError::VecTooLong);
+                }
+                for o in outputs {
+                    o.validate()?;
+                }
+                Ok(())
+            }
+        }
+    }
+    pub fn inputs(&self) -> Option<&[TxIn]> {
+        match &self.inner {
+            BaseTxInner::Spend { inputs, .. } => Some(inputs),
+            _ => None,
+        }
+    }
+    pub fn outputs(&self) -> &[TxOut] {
+        match &self.inner {
+            BaseTxInner::Coinbase { outputs, .. } | BaseTxInner::Spend { outputs, .. } => outputs,
+        }
+    }
+    pub fn miner_tag(&self) -> Option<&[u8]> {
+        match &self.inner {
+            BaseTxInner::Coinbase { miner_tag, .. } => Some(miner_tag),
+            _ => None,
+        }
+    }
+    pub fn tx_version(&self) -> Option<u32> {
+        match self.inner {
+            BaseTxInner::Spend { tx_version, .. } => Some(tx_version),
+            _ => None,
+        }
+    }
+    pub fn min_spend_height(&self) -> Option<u64> {
+        match self.inner {
+            BaseTxInner::Spend {
+                min_spend_height, ..
+            } => Some(min_spend_height),
+            _ => None,
+        }
+    }
     /// True when this base is a coinbase.
     pub fn is_coinbase(&self) -> bool {
-        matches!(self, BaseTx::Coinbase { .. })
+        matches!(self.inner, BaseTxInner::Coinbase { .. })
     }
 
     /// The block height of a coinbase base, if it is one.
     pub fn coinbase_height(&self) -> Option<u64> {
-        match self {
-            BaseTx::Coinbase { block_height, .. } => Some(*block_height),
-            BaseTx::Spend { .. } => None,
+        match self.inner {
+            BaseTxInner::Coinbase { block_height, .. } => Some(block_height),
+            BaseTxInner::Spend { .. } => None,
         }
     }
 
     /// The §4.2 tag byte (`0x00` Coinbase, `0x01` Spend).
     pub fn tag(&self) -> u8 {
-        match self {
-            BaseTx::Coinbase { .. } => 0x00,
-            BaseTx::Spend { .. } => 0x01,
+        match self.inner {
+            BaseTxInner::Coinbase { .. } => 0x00,
+            BaseTxInner::Spend { .. } => 0x01,
         }
     }
 
     /// Encode the base transaction.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        match self {
-            BaseTx::Coinbase {
+        match &self.inner {
+            BaseTxInner::Coinbase {
                 block_height,
                 miner_tag,
                 outputs,
@@ -837,7 +1021,7 @@ impl BaseTx {
                     i += 1;
                 }
             }
-            BaseTx::Spend {
+            BaseTxInner::Spend {
                 tx_version,
                 min_spend_height,
                 inputs,
@@ -871,11 +1055,16 @@ impl BaseTx {
             let block_height = cur.read_u64le()?;
             let miner_tag = cur.read_bounded_bytes(MAX_MINER_TAG)?;
             let outputs = read_tx_out_vec(cur, MAX_TX_OUTPUTS, false)?;
+            for o in &outputs {
+                o.validate()?;
+            }
             check_coinbase_outputs(block_height, &outputs)?;
-            return Ok(BaseTx::Coinbase {
-                block_height,
-                miner_tag,
-                outputs,
+            return Ok(BaseTx {
+                inner: BaseTxInner::Coinbase {
+                    block_height,
+                    miner_tag,
+                    outputs,
+                },
             });
         }
         if tag == 0x01 {
@@ -886,11 +1075,13 @@ impl BaseTx {
             let min_spend_height = cur.read_u64le()?;
             let inputs = read_tx_in_vec(cur)?;
             let outputs = read_tx_out_vec(cur, MAX_TX_OUTPUTS, true)?;
-            return Ok(BaseTx::Spend {
-                tx_version,
-                min_spend_height,
-                inputs,
-                outputs,
+            return Ok(BaseTx {
+                inner: BaseTxInner::Spend {
+                    tx_version,
+                    min_spend_height,
+                    inputs,
+                    outputs,
+                },
             });
         }
         Err(CodecError::InvalidTag)
@@ -1045,8 +1236,7 @@ impl InputWitness {
 /// coinbase tag byte.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TxWitness {
-    /// The per-input witnesses, at most 1024.
-    pub entries: Vec<InputWitness>,
+    entries: Vec<InputWitness>,
 }
 
 impl TxWitness {
@@ -1065,6 +1255,15 @@ impl TxWitness {
         Ok(TxWitness { entries })
     }
 
+    pub fn entries(&self) -> &[InputWitness] {
+        &self.entries
+    }
+    pub fn validate(&self) -> Result<(), CodecError> {
+        if self.entries.len() as u64 > MAX_WITNESSES {
+            return Err(CodecError::VecTooLong);
+        }
+        Ok(())
+    }
     /// Number of witness entries.
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -1115,9 +1314,9 @@ impl TxWitness {
 /// carries no witness; a spend's witness count equals its input
 /// count. Mirrors `witnessConsistentB` in the Lean spec.
 pub fn witness_consistent(base: &BaseTx, witness: &TxWitness) -> bool {
-    match base {
-        BaseTx::Coinbase { .. } => witness.is_empty(),
-        BaseTx::Spend { inputs, .. } => witness.len() == inputs.len(),
+    match &base.inner {
+        BaseTxInner::Coinbase { .. } => witness.is_empty(),
+        BaseTxInner::Spend { inputs, .. } => witness.len() == inputs.len(),
     }
 }
 
@@ -1128,15 +1327,29 @@ pub fn witness_consistent(base: &BaseTx, witness: &TxWitness) -> bool {
 /// invariant for values built in memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transaction {
-    /// The base half (the only input to `txid`).
-    pub base: BaseTx,
-    /// The witness half.
-    pub witness: TxWitness,
+    base: BaseTx,
+    witness: TxWitness,
 }
 
 impl Transaction {
     /// Build a wire transaction, rejecting inconsistent pairs.
+    pub fn base(&self) -> &BaseTx {
+        &self.base
+    }
+    pub fn witness(&self) -> &TxWitness {
+        &self.witness
+    }
+    pub fn validate(&self) -> Result<(), CodecError> {
+        self.base.validate()?;
+        self.witness.validate()?;
+        if !witness_consistent(&self.base, &self.witness) {
+            return Err(CodecError::WitnessLengthMismatch);
+        }
+        Ok(())
+    }
     pub fn new(base: BaseTx, witness: TxWitness) -> Result<Transaction, CodecError> {
+        base.validate()?;
+        witness.validate()?;
         if !witness_consistent(&base, &witness) {
             return Err(CodecError::WitnessLengthMismatch);
         }
@@ -1148,10 +1361,12 @@ impl Transaction {
     /// wire.
     pub fn genesis_coinbase() -> Transaction {
         Transaction {
-            base: BaseTx::Coinbase {
-                block_height: 0,
-                miner_tag: Vec::new(),
-                outputs: Vec::new(),
+            base: BaseTx {
+                inner: BaseTxInner::Coinbase {
+                    block_height: 0,
+                    miner_tag: Vec::new(),
+                    outputs: Vec::new(),
+                },
             },
             witness: TxWitness::empty(),
         }
@@ -1186,16 +1401,37 @@ impl Transaction {
 /// then the transactions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
-    /// The block header.
-    pub header: BlockHeader,
-    /// The transactions, `1..=4096`.
-    pub txs: Vec<Transaction>,
+    header: BlockHeader,
+    txs: Vec<Transaction>,
 }
 
 impl Block {
     /// Build a block, enforcing the non-empty bounded transaction
     /// vector.
+    pub fn header(&self) -> &BlockHeader {
+        &self.header
+    }
+    pub fn txs(&self) -> &[Transaction] {
+        &self.txs
+    }
+    pub fn validate(&self) -> Result<(), CodecError> {
+        self.header.validate()?;
+        if self.txs.is_empty() {
+            return Err(CodecError::EmptyVector);
+        }
+        if self.txs.len() as u64 > MAX_BLOCK_TXS {
+            return Err(CodecError::VecTooLong);
+        }
+        for t in &self.txs {
+            t.validate()?;
+        }
+        Ok(())
+    }
     pub fn new(header: BlockHeader, txs: Vec<Transaction>) -> Result<Block, CodecError> {
+        header.validate()?;
+        for t in &txs {
+            t.validate()?;
+        }
         if txs.is_empty() {
             return Err(CodecError::EmptyVector);
         }
@@ -1532,34 +1768,73 @@ pub const SPEND_BRANCH_TAG: u8 = 0x00;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SighashPreimage {
     /// `genesis_id[1..33]` — replay protection (§3).
-    pub genesis_id: [u8; 32],
+    genesis_id: [u8; 32],
     /// `tx_version_u32le[33..37]`, exactly 1.
-    pub tx_version: u32,
+    tx_version: u32,
     /// `min_spend_height_u64le[37..45]`.
-    pub min_spend_height: u64,
+    min_spend_height: u64,
     /// `prevouts_digest[45..77]`.
-    pub prevouts_digest: [u8; 32],
+    prevouts_digest: [u8; 32],
     /// `amounts_digest[77..109]`.
-    pub amounts_digest: [u8; 32],
+    amounts_digest: [u8; 32],
     /// `locking_digests_digest[109..141]`.
-    pub locking_digests_digest: [u8; 32],
+    locking_digests_digest: [u8; 32],
     /// `input_ages_digest[141..173]`.
-    pub input_ages_digest: [u8; 32],
+    input_ages_digest: [u8; 32],
     /// `outputs_digest[173..205]`.
-    pub outputs_digest: [u8; 32],
+    outputs_digest: [u8; 32],
     /// `total_input_atoms_u64le[205..213]`.
-    pub total_input_atoms: u64,
+    total_input_atoms: u64,
     /// `fee_atoms_u64le[213..221]`.
-    pub fee_atoms: u64,
+    fee_atoms: u64,
     /// `input_index_u32le[221..225]`.
-    pub input_index: u32,
+    input_index: u32,
     /// `scheme_id[225]`.
-    pub scheme: SchemeId,
+    scheme: SchemeId,
     /// `spend_branch_tag[226]`, exactly `0x00` in Testnet v0.
-    pub spend_branch_tag: u8,
+    spend_branch_tag: u8,
 }
 
 impl SighashPreimage {
+    pub fn tx_version(&self) -> u32 {
+        self.tx_version
+    }
+    pub fn genesis_id(&self) -> [u8; 32] {
+        self.genesis_id
+    }
+    pub fn min_spend_height(&self) -> u64 {
+        self.min_spend_height
+    }
+    pub fn amounts_digest(&self) -> [u8; 32] {
+        self.amounts_digest
+    }
+    pub fn locking_digests_digest(&self) -> [u8; 32] {
+        self.locking_digests_digest
+    }
+    pub fn outputs_digest(&self) -> [u8; 32] {
+        self.outputs_digest
+    }
+    pub fn prevouts_digest(&self) -> [u8; 32] {
+        self.prevouts_digest
+    }
+    pub fn input_ages_digest(&self) -> [u8; 32] {
+        self.input_ages_digest
+    }
+    pub fn total_input_atoms(&self) -> u64 {
+        self.total_input_atoms
+    }
+    pub fn fee_atoms(&self) -> u64 {
+        self.fee_atoms
+    }
+    pub fn input_index(&self) -> u32 {
+        self.input_index
+    }
+    pub fn scheme(&self) -> SchemeId {
+        self.scheme
+    }
+    pub fn spend_branch_tag(&self) -> u8 {
+        self.spend_branch_tag
+    }
     /// Check the §4.4 refines on a value built in memory.
     pub fn validate(&self) -> Result<(), CodecError> {
         if self.tx_version != 1 {
@@ -1680,6 +1955,9 @@ impl SpendDigests {
         prevout_locking_digests: &[[u8; 32]],
         outputs: &[TxOut],
     ) -> Result<SpendDigests, CodecError> {
+        for o in outputs {
+            o.validate()?;
+        }
         if prevout_amounts.len() != inputs.len() || prevout_locking_digests.len() != inputs.len() {
             return Err(CodecError::PrevoutMetadataLengthMismatch);
         }
@@ -2370,5 +2648,31 @@ mod tests {
             )),
             format!("300001{}", "42".repeat(32))
         );
+    }
+
+    #[test]
+    fn sealed_constructors_reject_invalid_refinements() {
+        // Review reproducer: invalid values are unrepresentable via
+        // public API; constructors reject them.
+        assert_eq!(
+            TxOut::spendable(0, [0u8; 32]),
+            Err(CodecError::AmountOutOfRange)
+        );
+        assert!(BaseTx::spend(2, 0, vec![], vec![]).is_err());
+        let burn = TxOut::burn_data(0, vec![]).unwrap();
+        assert_eq!(
+            BaseTx::coinbase(1, vec![], vec![burn]),
+            Err(CodecError::CoinbaseBurnOutput)
+        );
+        assert!(BlockHeader::new(
+            [0u8; 32],
+            [0u8; 32],
+            [0u8; 32],
+            [0u8; 32],
+            0,
+            0x1d00_ffff,
+            2
+        )
+        .is_err());
     }
 }
